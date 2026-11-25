@@ -6,11 +6,11 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="bblanchon.PDFium.Android" Version="159.0.8152" />
-    <PackageVersion Include="bblanchon.PDFium.iOS" Version="159.0.8152" />
-    <PackageVersion Include="bblanchon.PDFium.Linux" Version="159.0.8152" />
-    <PackageVersion Include="bblanchon.PDFium.macOS" Version="159.0.8152" />
-    <PackageVersion Include="bblanchon.PDFium.Win32" Version="159.0.8152" />
+    <PackageVersion Include="bblanchon.PDFium.Android" Version="160.0.8179" />
+    <PackageVersion Include="bblanchon.PDFium.iOS" Version="160.0.8179" />
+    <PackageVersion Include="bblanchon.PDFium.Linux" Version="160.0.8179" />
+    <PackageVersion Include="bblanchon.PDFium.macOS" Version="160.0.8179" />
+    <PackageVersion Include="bblanchon.PDFium.Win32" Version="160.0.8179" />
     <PackageVersion Include="ByteSize" Version="2.1.2" />
     <PackageVersion Include="Markdig.Signed" Version="1.6.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.Gateway" Version="11.0.0" />
@@ -24,14 +24,14 @@
     <PackageVersion Include="PatrickJahr.Blazor.WebShare" Version="1.0.0" />
     <PackageVersion Include="PDFtoImage" Version="$(PdfToImageVersion)" />
     <PackageVersion Include="PolySharp" Version="1.17.1" />
-    <PackageVersion Include="SkiaSharp" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Android" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.iOS" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.MacCatalyst" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.macOS" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.156.0" />
-    <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="4.156.0" />
+    <PackageVersion Include="SkiaSharp" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Android" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.iOS" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.MacCatalyst" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0-rc.1.26567.13" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0-rc.1.26567.13" />
     <PackageVersion Include="Sungaila.PDFium.BlazorWebAssembly" Version="158.0.8125" />
     <PackageVersion Include="System.Buffers" Version="4.6.1" />
     <PackageVersion Include="System.Memory" Version="4.6.3" />
