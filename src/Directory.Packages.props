@@ -32,7 +32,7 @@
     <PackageVersion Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" />
-    <PackageVersion Include="Sungaila.PDFium.BlazorWebAssembly" Version="158.0.8125" />
+    <PackageVersion Include="Sungaila.PDFium.BlazorWebAssembly" Version="160.0.8193" />
     <PackageVersion Include="System.Buffers" Version="4.6.1" />
     <PackageVersion Include="System.Memory" Version="4.6.3" />
   </ItemGroup>
