@@ -1,7 +1,6 @@
-﻿#if !NET6_0_OR_GREATER || BROWSER
+﻿#if !NET6_0_OR_GREATER
 using System;
 using System.Buffers;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -30,13 +29,8 @@ namespace PDFtoImage.Internals
 
         private unsafe static IntPtr CreateAvailFileAccessState(long length, int id)
         {
-#if BROWSER
-            delegate* unmanaged[Cdecl]<IntPtr, UIntPtr, IntPtr, UIntPtr, int> getBlock = &FPDF_GetBlock;
-            var access = new FPDF_FILEACCESS(new UIntPtr(checked((ulong)length)), (IntPtr)getBlock, id);
-#else
             var getBlock = Marshal.GetFunctionPointerForDelegate(_getBlockDelegate);
             var access = new FPDF_FILEACCESS(new UIntPtr(checked((ulong)length)), getBlock, (IntPtr)id);
-#endif
 
             var fileAccessState = Marshal.AllocHGlobal(sizeof(FPDF_FILEACCESS));
 
@@ -64,51 +58,29 @@ namespace PDFtoImage.Internals
             }
         }
 
-        private unsafe static IntPtr GetIsDataAvailCallbackPointer()
+        private static IntPtr GetIsDataAvailCallbackPointer()
         {
-#if BROWSER
-            delegate* unmanaged[Cdecl]<IntPtr, UIntPtr, UIntPtr, int> callback = &FX_IsDataAvail;
-            return (IntPtr)callback;
-#else
             return Marshal.GetFunctionPointerForDelegate(_isDataAvailDelegate);
-#endif
         }
 
-        private unsafe static IntPtr GetAddSegmentCallbackPointer()
+        private static IntPtr GetAddSegmentCallbackPointer()
         {
-#if BROWSER
-            delegate* unmanaged[Cdecl]<IntPtr, UIntPtr, UIntPtr, void> callback = &FX_AddSegment;
-            return (IntPtr)callback;
-#else
             return Marshal.GetFunctionPointerForDelegate(_addSegmentDelegate);
-#endif
         }
 
         // PDFtoImage gives PDFium a complete seekable stream, matching pdfium_test's local-file
         // availability provider: all requested byte ranges are reported as present and download
         // hints are intentionally ignored.
-#if BROWSER
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-#else
         // needed for Unity IL2CPP compilation
         [AOT.MonoPInvokeCallback(typeof(FX_IsDataAvailDelegate))]
-#endif
         private static int FX_IsDataAvail(IntPtr param, UIntPtr offset, UIntPtr size) => 1;
 
-#if BROWSER
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-#else
         // needed for Unity IL2CPP compilation
         [AOT.MonoPInvokeCallback(typeof(FX_AddSegmentDelegate))]
-#endif
         private static void FX_AddSegment(IntPtr param, UIntPtr offset, UIntPtr size) { }
 
-#if BROWSER
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-#else
         // needed for Unity IL2CPP compilation
         [AOT.MonoPInvokeCallback(typeof(FPDF_GetBlockDelegate))]
-#endif
         private static int FPDF_GetBlock(IntPtr param, UIntPtr position, IntPtr buffer, UIntPtr size)
         {
             byte[]? rentedBuffer = null;
@@ -276,13 +248,11 @@ namespace PDFtoImage.Internals
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate void FX_AddSegmentDelegate(IntPtr param, UIntPtr offset, UIntPtr size);
 
-#if !BROWSER
         private static readonly FPDF_GetBlockDelegate _getBlockDelegate = FPDF_GetBlock;
 
         private static readonly FX_IsDataAvailDelegate _isDataAvailDelegate = FX_IsDataAvail;
 
         private static readonly FX_AddSegmentDelegate _addSegmentDelegate = FX_AddSegment;
-#endif
 
         [StructLayout(LayoutKind.Sequential)]
         public readonly struct FPDF_FILEACCESS(UIntPtr m_FileLen, IntPtr m_GetBlock, IntPtr m_Param)
