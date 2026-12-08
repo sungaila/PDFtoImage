@@ -20,7 +20,7 @@
     <SignToolPath Condition="'$(SignToolPath)' == '' And '$(SignToolPathBase)' != '' And '$(Platform)' == 'AnyCPU'">$(SignToolPathBase)$(WindowsSdkPlatform)\</SignToolPath>
 
     <!-- Signing parameters -->
-    <SignSubjectName>Open Source Developer, David Sungaila</SignSubjectName>
+    <SignSubjectName>Open Source Developer David Sungaila</SignSubjectName>
     <SignTimestampServerUrl>http://time.certum.pl</SignTimestampServerUrl>
   </PropertyGroup>
 </Project>
