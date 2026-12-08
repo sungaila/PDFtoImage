@@ -15,9 +15,9 @@
   <key>CFBundlePackageType</key>
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
-  <string>158.0.8125</string>
+  <string>160.0.8193</string>
   <key>CFBundleVersion</key>
-  <string>158.0.8125</string>
+  <string>160.0.8193</string>
   <key>CFBundleSupportedPlatforms</key>
   <array>
     <string>iPhoneOS</string>
