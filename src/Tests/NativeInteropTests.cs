@@ -1,9 +1,11 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PDFtoImage.Exceptions;
+using PDFtoImage.FrameworkTests.NetStandard20Consumer;
 using PDFtoImage.Internals;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.Versioning;
 #if NETFRAMEWORK
 using System.Diagnostics;
 #endif
@@ -14,6 +16,21 @@ namespace PDFtoImage.Tests
     public sealed class NativeInteropTests : TestBase
     {
         private static byte[] ReadPdf() => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "..", "Assets", "SocialPreview.pdf"));
+
+        [TestMethod]
+        public void NetStandard20ConsumerCanUseIndexAndRange()
+        {
+            var libraryFramework = typeof(Conversion).Assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
+#if NETFRAMEWORK
+            Assert.AreEqual(".NETStandard,Version=v2.0", libraryFramework);
+#else
+            Assert.AreEqual(typeof(NativeInteropTests).Assembly.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName, libraryFramework);
+#endif
+            var pdf = ReadPdf();
+            var size = PageSelection.GetLastPageSize(pdf);
+            Assert.IsTrue(size.Width > 0);
+            Assert.AreEqual((int)Math.Ceiling(size.Width), PageSelection.RenderFirstPageWidth(pdf));
+        }
 
         [TestMethod]
         [DataRow(false)]

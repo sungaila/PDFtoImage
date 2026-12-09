@@ -1,7 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 	<!-- Assembly -->
 	<PropertyGroup>
-		<TargetFrameworks>net471;net481;netstandard2.1;net10.0;net10.0-browser;net10.0-android;net10.0-ios;net10.0-maccatalyst;net11.0;net11.0-browser;net11.0-android;net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
+		<TargetFrameworks>netstandard2.0;netstandard2.1;net10.0;net11.0</TargetFrameworks>
+		<TargetFrameworks Condition="'$(BuildDesktopOnly)' != 'true'">$(TargetFrameworks);net10.0-browser;net10.0-android;net10.0-ios;net10.0-maccatalyst;net11.0-browser;net11.0-android;net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
 		<AssemblyName>PDFtoImage</AssemblyName>
 		<RootNamespace>PDFtoImage</RootNamespace>
 		<EmbedAllSources>true</EmbedAllSources>
@@ -28,6 +29,7 @@
 - Prepared the core library for PDFtoImage.Parallel.
 - Improved input validation and resource cleanup.
 - Fixed async cancellation, image encoding and transparency issues.
+- Replaced the .NET Framework package targets with .NET Standard 2.0.
 - Removed .NET 8 and .NET 9 TargetFrameworks.</PackageReleaseNotes>
 		<PackageTags>PDF Bitmap Image Convert Conversion C# PDFium SkiaSharp Skia PNG JPG JPEG WEBP Xamarin Android iOS MacCatalyst Catalyst MAUI wasm WebAssembly</PackageTags>
 		<RepositoryUrl>https://github.com/sungaila/PDFtoImage.git</RepositoryUrl>
@@ -49,7 +51,7 @@
 
 	<!-- PolySharp settings -->
 	<PropertyGroup>
-		<PolySharpUsePublicAccessibilityForGeneratedTypes Condition="'$(TargetFramework)'=='net471' or '$(TargetFramework)'=='net481'">true</PolySharpUsePublicAccessibilityForGeneratedTypes>
+		<PolySharpUsePublicAccessibilityForGeneratedTypes Condition="'$(TargetFramework)' == 'netstandard2.0'">true</PolySharpUsePublicAccessibilityForGeneratedTypes>
 		<PolySharpExcludeTypeForwardedToDeclarations>true</PolySharpExcludeTypeForwardedToDeclarations>
 		<PolySharpIncludeGeneratedTypes>System.Index;System.Range;System.Runtime.CompilerServices.IsExternalInit;System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute;System.Diagnostics.CodeAnalysis.NotNullWhenAttribute</PolySharpIncludeGeneratedTypes>
 	</PropertyGroup>
@@ -93,7 +95,7 @@
 
 		<IsDesktopNative Condition="'$(IsMobile)' != 'true' and '$(IsBrowser)' != 'true'">true</IsDesktopNative>
 
-		<NeedsPolySharp Condition="'$(TargetFramework)' == 'net471' or '$(TargetFramework)' == 'net481' or '$(TargetFramework)' == 'netstandard2.1'">true</NeedsPolySharp>
+		<NeedsPolySharp Condition="'$(TargetFramework)' == 'netstandard2.0' or '$(TargetFramework)' == 'netstandard2.1'">true</NeedsPolySharp>
 	</PropertyGroup>
 
 	<!-- Shared packages -->
@@ -112,7 +114,7 @@
 		<PackageReference Include="SkiaSharp.NativeAssets.Win32" PrivateAssets="analyzers" />
 	</ItemGroup>
 
-	<!-- polyfill for .NET Framework -->
+	<!-- Polyfills for .NET Standard -->
 	<ItemGroup Condition="'$(NeedsPolySharp)' == 'true'">
 		<PackageReference Include="PolySharp" PrivateAssets="all" />
 	</ItemGroup>

@@ -36,7 +36,7 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 
 ## Supported runtimes
 * [.NET](https://learn.microsoft.com/en-us/dotnet/core/introduction)
-* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/framework/get-started/overview)
+* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/standard/net-standard) via .NET Standard 2.0 (4.7.2 or later recommended)
 * [Mono](https://www.mono-project.com/)
 
 ## Tested and supported frameworks
@@ -53,11 +53,6 @@ PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each pro
 
 See the [Parallel README](https://github.com/sungaila/PDFtoImage/blob/master/src/Parallel/README.md) for examples.
 
-## Index and Range for .NET Framework
-[PolySharp](https://github.com/Sergio0694/PolySharp) provides `System.Index` and `System.Range` for .NET Framework projects. It also exposes the following generated types; avoid using them directly:
+## Page selection with Index and Range
 
-- `System.Index`
-- `System.Range`
-- `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute`
-- `System.Diagnostics.CodeAnalysis.NotNullWhenAttribute`
-- `System.Runtime.CompilerServices.IsExternalInit`
+Use C# expressions such as `^1` for the last page or `0..3` for the first three pages. The .NET Standard 2.0 asset provides `System.Index` and `System.Range` through [PolySharp](https://github.com/Sergio0694/PolySharp). Newer assets use the platform types and forward references from libraries compiled against the .NET Standard 2.0 asset.

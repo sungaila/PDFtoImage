@@ -292,19 +292,9 @@ jobs:
             10.x
             11.x
           dotnet-quality: 'ga'
-      - name: Build .NET Framework test assemblies
-        if: runner.os == 'Windows'
-        run: |
-          dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -f net471 -p:TargetFrameworks=net471 -p:VersionSuffix=ci
-          dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -f net481 -p:TargetFrameworks=net481 -p:VersionSuffix=ci
-      - name: Build .NET test assemblies
-        run: |
-          dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -f net10.0 -p:TargetFrameworks=net10.0 -p:VersionSuffix=ci
-          dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -f net11.0 -p:TargetFrameworks=net11.0 -p:VersionSuffix=ci
-      - name: .NET Framework 4.7.1
-        if: runner.os == 'Windows' && (success() || failure())
-        run: .\src/Tests/bin/${{ env.BUILD_CONFIGURATION }}\net471\PDFtoImage.Tests.exe --report-trx --report-gh --report-gh-step-summary-sections test-results --report-gh-slow-test-notices off --output Detailed --results-directory "${{ matrix.os }}/TestResults" ${{ (github.event_name == 'workflow_dispatch' && inputs.generate_assets) == true && '--settings src/Tests/SaveOutputInGeneratedFolder.runsettings' || '' }}
-      - name: .NET Framework 4.8.1
+      - name: Build test assemblies
+        run: dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -p:BuildDesktopOnly=true -p:VersionSuffix=ci
+      - name: .NET Framework 4.8.1 with the .NET Standard 2.0 library
         if: runner.os == 'Windows' && (success() || failure())
         run: .\src/Tests/bin/${{ env.BUILD_CONFIGURATION }}\net481\PDFtoImage.Tests.exe --report-trx --report-gh --report-gh-step-summary-sections test-results --report-gh-slow-test-notices off --output Detailed --results-directory "${{ matrix.os }}/TestResults" ${{ (github.event_name == 'workflow_dispatch' && inputs.generate_assets) == true && '--settings src/Tests/SaveOutputInGeneratedFolder.runsettings' || '' }}
       - name: .NET 10
@@ -592,9 +582,9 @@ jobs:
           .\.sonar\scanner\dotnet-sonarscanner begin /k:"sungaila_PDFtoImage" /o:"sungaila" /d:sonar.host.url="https://sonarcloud.io" /d:sonar.cs.vscoveragexml.reportsPaths=coverage.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          dotnet build src/PDFtoImage.SonarCloud.slnf -c Debug -p:TargetFrameworks=net11.0
+          dotnet build src/PDFtoImage.SonarCloud.slnf -c Debug -p:BuildDesktopOnly=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet-coverage collect "dotnet test --solution src/PDFtoImage.SonarCloud.slnf --no-build -p:TargetFrameworks=net11.0 --output Detailed" -f xml -o "coverage.xml"
+          dotnet-coverage collect "dotnet test --solution src/PDFtoImage.SonarCloud.slnf --no-build --framework net11.0 -p:BuildDesktopOnly=true --output Detailed" -f xml -o "coverage.xml"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           .\.sonar\scanner\dotnet-sonarscanner end

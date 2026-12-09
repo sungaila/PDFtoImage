@@ -1,8 +1,7 @@
 <Project>
   <PropertyGroup>
-    <ProductVersion>6.0.0</ProductVersion>
-    <ProductVersionSuffix>
-    </ProductVersionSuffix>
+    <ProductVersion>6.1.0</ProductVersion>
+    <ProductVersionSuffix>preview.1</ProductVersionSuffix>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>

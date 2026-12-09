@@ -1,4 +1,7 @@
 using System;
+#if NETSTANDARD2_0
+using System.Runtime.InteropServices;
+#endif
 
 namespace PDFtoImage.Internals
 {
@@ -10,6 +13,11 @@ namespace PDFtoImage.Internals
         private static readonly object _syncRoot = new();
 #endif
         private static PdfLibrary? _library;
+#if NETSTANDARD2_0
+        private static readonly bool _preloadPdfium =
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+            RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+#endif
 
         private bool _initialized;
 
@@ -17,11 +25,10 @@ namespace PDFtoImage.Internals
         {
             lock (_syncRoot)
             {
-#if NETFRAMEWORK
-                if (_library == null)
+#if NETSTANDARD2_0
+                // .NET Framework does not probe the architecture directories populated by the PDFium package.
+                if (_library is null && _preloadPdfium)
                     LibraryLoader.LoadLocalLibrary<PdfDocument>("pdfium");
-#else
-                // .NET (Core) and Xamarin resolve the pdfium lib on their own
 #endif
                 _library ??= new PdfLibrary();
             }

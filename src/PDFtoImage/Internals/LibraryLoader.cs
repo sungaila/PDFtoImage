@@ -1,4 +1,4 @@
-﻿#if NETFRAMEWORK
+﻿#if NETSTANDARD2_0
 using SkiaSharp.Internals;
 using System;
 using System.IO;
@@ -43,9 +43,7 @@ namespace PDFtoImage.Internals
 
             static string? GetLibraryPath(string libraryName)
             {
-                var arch = PlatformConfiguration.Is64Bit
-                    ? PlatformConfiguration.IsArm ? "arm64" : "x64"
-                    : PlatformConfiguration.IsArm ? "arm" : "x86";
+                var arch = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 
                 var libWithExt = libraryName;
                 if (!libraryName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
