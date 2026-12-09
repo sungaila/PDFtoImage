@@ -52,7 +52,3 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/). It runs PDFium in separate worker processes.
 
 See the [Parallel README](https://github.com/sungaila/PDFtoImage/blob/master/src/Parallel/README.md) for examples.
-
-## Page selection with Index and Range
-
-Use C# expressions such as `^1` for the last page or `0..3` for the first three pages. The .NET Standard 2.0 asset provides `System.Index` and `System.Range` through [PolySharp](https://github.com/Sergio0694/PolySharp). Newer assets use the platform types and forward references from libraries compiled against the .NET Standard 2.0 asset.
