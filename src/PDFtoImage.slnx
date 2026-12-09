@@ -19,6 +19,9 @@
     <Project Path="FrameworkTests/AspNetCore/AspNetCore.csproj">
       <BuildType Solution="ReleaseSigned|*" Project="Release" />
     </Project>
+    <Project Path="FrameworkTests/NetStandard20Consumer/NetStandard20Consumer.csproj">
+      <BuildType Solution="ReleaseSigned|Any CPU" Project="Release" />
+    </Project>
     <Project Path="FrameworkTests/MauiApp/MauiApp.csproj">
       <BuildType Solution="ReleaseSigned|*" Project="Release" />
       <Deploy />

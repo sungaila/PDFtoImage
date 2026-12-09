@@ -201,11 +201,7 @@ namespace PDFtoImage.Internals
                 {
                     var newWidth = boundsWidth ?? bounds.Value.Width;
 
-#if NETFRAMEWORK
                     var roundedWidth = (float)Math.Ceiling(newWidth);
-#else
-                    var roundedWidth = MathF.Ceiling(newWidth);
-#endif
 
                     remainderX = roundedWidth - newWidth;
                     width = roundedWidth;
@@ -215,11 +211,7 @@ namespace PDFtoImage.Internals
                 {
                     var newHeight = boundsHeight ?? bounds.Value.Height;
 
-#if NETFRAMEWORK
                     var roundedHeight = (float)Math.Ceiling(newHeight);
-#else
-                    var roundedHeight = MathF.Ceiling(newHeight);
-#endif
 
                     remainderY = roundedHeight - newHeight;
                     height = roundedHeight;

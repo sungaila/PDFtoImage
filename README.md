@@ -39,7 +39,7 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 
 ## Supported runtimes
 * [.NET](https://learn.microsoft.com/en-us/dotnet/core/introduction)
-* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/framework/get-started/overview)
+* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/standard/net-standard) via .NET Standard 2.0 (4.7.2 or later recommended)
 * [Mono](https://www.mono-project.com/)
 
 ## Tested and supported frameworks
@@ -53,12 +53,3 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 
 ## Parallel rendering
 PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/). It runs PDFium in separate worker processes; see the [Parallel README](src/Parallel/README.md) for examples.
-
-## Index and Range for .NET Framework
-[PolySharp](https://github.com/Sergio0694/PolySharp) provides `System.Index` and `System.Range` for .NET Framework projects. It also exposes the following generated types; avoid using them directly:
-
-- `System.Index`
-- `System.Range`
-- `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute`
-- `System.Diagnostics.CodeAnalysis.NotNullWhenAttribute`
-- `System.Runtime.CompilerServices.IsExternalInit`

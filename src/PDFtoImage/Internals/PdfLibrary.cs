@@ -10,6 +10,10 @@ namespace PDFtoImage.Internals
         private static readonly object _syncRoot = new();
 #endif
         private static PdfLibrary? _library;
+#if NETSTANDARD2_0
+        // .NET Framework and classic Mono define System.Object in mscorlib.
+        private static readonly bool _preloadPdfium = typeof(object).Assembly.GetName().Name == "mscorlib";
+#endif
 
         private bool _initialized;
 
@@ -17,11 +21,10 @@ namespace PDFtoImage.Internals
         {
             lock (_syncRoot)
             {
-#if NETFRAMEWORK
-                if (_library == null)
+#if NETSTANDARD2_0
+                // The loader probes the architecture directories populated by the PDFium package.
+                if (_library is null && _preloadPdfium)
                     LibraryLoader.LoadLocalLibrary<PdfDocument>("pdfium");
-#else
-                // .NET (Core) and Xamarin resolve the pdfium lib on their own
 #endif
                 _library ??= new PdfLibrary();
             }

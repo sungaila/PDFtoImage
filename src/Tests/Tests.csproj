@@ -1,7 +1,8 @@
 ﻿<Project Sdk="MSTest.Sdk/4.5.3">
   <!-- Assembly -->
   <PropertyGroup>
-    <TargetFrameworks>net471;net481;net10.0;net11.0</TargetFrameworks>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net481;$(TargetFrameworks)</TargetFrameworks>
     <AssemblyName>PDFtoImage.Tests</AssemblyName>
     <RootNamespace>PDFtoImage.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
@@ -16,8 +17,12 @@
     <WarningsAsErrors>nullable</WarningsAsErrors>
     <NoWarn>CS0618,CA1416</NoWarn>
     <SignAssembly>True</SignAssembly>
-		<PreferNativeArm64 Condition="'$(TargetFramework)' == 'net471' or '$(TargetFramework)' == 'net481'">true</PreferNativeArm64>
-		<Prefer32Bit Condition="'$(TargetFramework)' == 'net471' or '$(TargetFramework)' == 'net481'">false</Prefer32Bit>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net481'">
+    <PlatformTarget Condition="'$(PlatformTarget)' == '' and '$(Platform)' == 'AnyCPU'">AnyCPU</PlatformTarget>
+    <PreferNativeArm64>true</PreferNativeArm64>
+    <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
 	
   <ItemGroup>
@@ -42,14 +47,15 @@
   <ItemGroup>
     <ProjectReference Include="..\PDFtoImage\PDFtoImage.csproj" />
     <ProjectReference Include="..\Parallel\Parallel.csproj" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <ProjectReference Include="..\FrameworkTests\NetStandard20Consumer\NetStandard20Consumer.csproj" />
   </ItemGroup>
 	
   <!-- Test dependencies -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Extensions.GitHubActionsReport" />
     <PackageReference Include="Microsoft.Windows.CsWin32" PrivateAssets="all" />
-		<PackageReference Include="System.Buffers" Condition="'$(TargetFramework)' == 'net471' or '$(TargetFramework)' == 'net481'" />
-		<PackageReference Include="System.Memory" Condition="'$(TargetFramework)' == 'net471' or '$(TargetFramework)' == 'net481'" />
+    <PackageReference Include="System.Buffers" Condition="'$(TargetFramework)' == 'net481'" />
+    <PackageReference Include="System.Memory" Condition="'$(TargetFramework)' == 'net481'" />
   </ItemGroup>
   <ItemGroup>
     <PackageVersion Update="Microsoft.Testing.Extensions.TrxReport" Version="2.5.2" />
