@@ -49,6 +49,4 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 * [Windows UI Library 3 (WinUI 3)](https://learn.microsoft.com/en-us/windows/apps/winui/winui3/)
 
 ## Parallel rendering
-PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/). It runs PDFium in separate worker processes.
-
-See the [Parallel README](https://github.com/sungaila/PDFtoImage/blob/master/src/Parallel/README.md) for examples.
+PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/).
