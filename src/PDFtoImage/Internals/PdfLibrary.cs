@@ -1,7 +1,4 @@
 using System;
-#if NETSTANDARD2_0
-using System.Runtime.InteropServices;
-#endif
 
 namespace PDFtoImage.Internals
 {
@@ -14,9 +11,8 @@ namespace PDFtoImage.Internals
 #endif
         private static PdfLibrary? _library;
 #if NETSTANDARD2_0
-        private static readonly bool _preloadPdfium =
-            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-            RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+        // .NET Framework and classic Mono define System.Object in mscorlib.
+        private static readonly bool _preloadPdfium = typeof(object).Assembly.GetName().Name == "mscorlib";
 #endif
 
         private bool _initialized;
@@ -26,7 +22,7 @@ namespace PDFtoImage.Internals
             lock (_syncRoot)
             {
 #if NETSTANDARD2_0
-                // .NET Framework does not probe the architecture directories populated by the PDFium package.
+                // The loader probes the architecture directories populated by the PDFium package.
                 if (_library is null && _preloadPdfium)
                     LibraryLoader.LoadLocalLibrary<PdfDocument>("pdfium");
 #endif

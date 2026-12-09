@@ -28,7 +28,7 @@ namespace PDFtoImage.Tests
 #endif
             var pdf = ReadPdf();
             var size = PageSelection.GetLastPageSize(pdf);
-            Assert.IsTrue(size.Width > 0);
+            Assert.IsGreaterThan(0, size.Width);
             Assert.AreEqual((int)Math.Ceiling(size.Width), PageSelection.RenderFirstPageWidth(pdf));
         }
 

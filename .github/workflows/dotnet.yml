@@ -82,7 +82,7 @@ jobs:
           dotnet-quality: 'ga'
       - name: Setup .NET workloads
         run: >
-          dotnet workload install --include-previews
+          dotnet workload install
           maui-android
           maui-ios
           maui-maccatalyst
@@ -126,7 +126,7 @@ jobs:
           dotnet-quality: 'ga'
       - name: Setup .NET workloads
         run: >
-          dotnet workload install --include-previews
+          dotnet workload install
           maui-android
           maui-ios
           maui-maccatalyst
@@ -158,7 +158,7 @@ jobs:
           dotnet-quality: 'ga'
       - name: Setup .NET workloads
         run: >
-          dotnet workload install --include-previews
+          dotnet workload install
           maui-android
           maui-ios
           maui-maccatalyst
@@ -232,7 +232,7 @@ jobs:
           dotnet-quality: 'ga'
       - name: Setup .NET workloads
         run: >
-          dotnet workload install --include-previews
+          dotnet workload install
           maui-android
           maui-ios
           maui-maccatalyst
@@ -294,7 +294,7 @@ jobs:
           dotnet-quality: 'ga'
       - name: Build test assemblies
         run: dotnet build src/Tests/Tests.csproj -c ${{ env.BUILD_CONFIGURATION }} -p:BuildDesktopOnly=true -p:VersionSuffix=ci
-      - name: .NET Framework 4.8.1 with the .NET Standard 2.0 library
+      - name: .NET Framework 4.8.1
         if: runner.os == 'Windows' && (success() || failure())
         run: .\src/Tests/bin/${{ env.BUILD_CONFIGURATION }}\net481\PDFtoImage.Tests.exe --report-trx --report-gh --report-gh-step-summary-sections test-results --report-gh-slow-test-notices off --output Detailed --results-directory "${{ matrix.os }}/TestResults" ${{ (github.event_name == 'workflow_dispatch' && inputs.generate_assets) == true && '--settings src/Tests/SaveOutputInGeneratedFolder.runsettings' || '' }}
       - name: .NET 10
