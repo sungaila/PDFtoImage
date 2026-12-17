@@ -23,7 +23,10 @@
 		<PackageIcon>Icon_128.png</PackageIcon>
 		<PackageProjectUrl>https://github.com/sungaila/PDFtoImage</PackageProjectUrl>
 		<Description>A .NET library to render PDF files into images.</Description>
-		<PackageReleaseNotes>- Replaced the .NET Framework package targets with .NET Standard 2.0.</PackageReleaseNotes>
+		<PackageReleaseNotes>- Add netstandard2.0 taget framework.
+- Remove net471 and net481 taget frameworks.
+- Fixed a TypeLoadException when using System.Index or System.Range types on modern .NET.
+- System.Index and System.Range now come from Microsoft.Bcl.Memory on .NET Standard 2.0.</PackageReleaseNotes>
 		<PackageTags>PDF Bitmap Image Convert Conversion C# PDFium SkiaSharp Skia PNG JPG JPEG WEBP Xamarin Android iOS MacCatalyst Catalyst MAUI wasm WebAssembly</PackageTags>
 		<RepositoryUrl>https://github.com/sungaila/PDFtoImage.git</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>
@@ -44,9 +47,10 @@
 
 	<!-- PolySharp settings -->
 	<PropertyGroup>
-		<PolySharpUsePublicAccessibilityForGeneratedTypes Condition="'$(TargetFramework)' == 'netstandard2.0'">true</PolySharpUsePublicAccessibilityForGeneratedTypes>
 		<PolySharpExcludeTypeForwardedToDeclarations>true</PolySharpExcludeTypeForwardedToDeclarations>
-		<PolySharpIncludeGeneratedTypes>System.Index;System.Range;System.Runtime.CompilerServices.IsExternalInit;System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute;System.Diagnostics.CodeAnalysis.NotNullWhenAttribute</PolySharpIncludeGeneratedTypes>
+		<!-- Keep the compiler polyfills internal. Neither .NET Standard version defines IsExternalInit. -->
+		<PolySharpIncludeGeneratedTypes>System.Runtime.CompilerServices.IsExternalInit</PolySharpIncludeGeneratedTypes>
+		<PolySharpIncludeGeneratedTypes Condition="'$(TargetFramework)' == 'netstandard2.0'">$(PolySharpIncludeGeneratedTypes);System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute;System.Diagnostics.CodeAnalysis.NotNullWhenAttribute</PolySharpIncludeGeneratedTypes>
 	</PropertyGroup>
 
 	<!-- Debug builds -->
@@ -94,6 +98,7 @@
 	<!-- Shared packages -->
 	<ItemGroup>
 		<PackageReference Include="SkiaSharp" PrivateAssets="analyzers" />
+		<PackageReference Include="Microsoft.Bcl.Memory" />
 		<PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
 	</ItemGroup>
 

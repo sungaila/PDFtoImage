@@ -29,7 +29,32 @@ namespace PDFtoImage.Tests
             var pdf = ReadPdf();
             var size = PageSelection.GetLastPageSize(pdf);
             Assert.IsGreaterThan(0, size.Width);
-            Assert.AreEqual((int)Math.Ceiling(size.Width), PageSelection.RenderFirstPageWidth(pdf));
+            Assert.AreEqual((int)size.Width, PageSelection.RenderLastPageWidth(pdf));
+            Assert.AreEqual((int)size.Width, PageSelection.RenderFirstPageWidth(pdf));
+        }
+
+        [TestMethod]
+        public void LegacyPolyfillReferencesResolveToCurrentTypes()
+        {
+            // Libraries built against PDFtoImage 6.0 on .NET Framework reference these types in PDFtoImage.
+            var assembly = typeof(Conversion).Assembly;
+            Assert.AreEqual(typeof(Index), assembly.GetType("System.Index", throwOnError: true));
+            Assert.AreEqual(typeof(Range), assembly.GetType("System.Range", throwOnError: true));
+
+            foreach (var name in new[]
+            {
+                "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute",
+                "System.Diagnostics.CodeAnalysis.NotNullWhenAttribute",
+                "System.Runtime.CompilerServices.IsExternalInit"
+            })
+            {
+                var type = assembly.GetType(name, throwOnError: true)!;
+#if NETFRAMEWORK
+                Assert.IsFalse(type.IsPublic, name);
+#else
+                Assert.AreEqual(typeof(object).Assembly.GetType(name, throwOnError: true), type);
+#endif
+            }
         }
 
         [TestMethod]
