@@ -4,15 +4,7 @@ PDFtoImage.Parallel.ParallelConversionException.RemoteExceptionType.get -> strin
 PDFtoImage.Parallel.ParallelPdfProcessor
 PDFtoImage.Parallel.ParallelPdfProcessor.Dispose() -> void
 PDFtoImage.Parallel.ParallelPdfProcessor.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PDFtoImage.Parallel.ParallelPdfProcessor.ToImageAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.ParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.ParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Collections.Generic.IEnumerable<int>! pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.ParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Range pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
 PDFtoImage.Parallel.IParallelPdfProcessor
-PDFtoImage.Parallel.IParallelPdfProcessor.ToImageAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.IParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.IParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Collections.Generic.IEnumerable<int>! pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
-PDFtoImage.Parallel.IParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Range pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
 PDFtoImage.Parallel.ParallelPdfProcessor.ParallelPdfProcessor(PDFtoImage.Parallel.ProcessorOptions! options) -> void
 PDFtoImage.Parallel.ParallelPdfProcessor.ParallelPdfProcessor() -> void
 PDFtoImage.Parallel.ProcessorOptions
@@ -37,3 +29,85 @@ PDFtoImage.Parallel.ProcessorOptions.WorkerCount.init -> void
 PDFtoImage.Parallel.ProcessorTransferMode
 PDFtoImage.Parallel.ProcessorTransferMode.Ipc = 0 -> PDFtoImage.Parallel.ProcessorTransferMode
 PDFtoImage.Parallel.ProcessorTransferMode.MemoryMappedFile = 1 -> PDFtoImage.Parallel.ProcessorTransferMode
+PDFtoImage.Parallel.IParallelPdfProcessor.EncodeAsync(System.IO.Stream! pdfStream, System.IO.Stream! destination, PDFtoImage.Parallel.ImageEncodingFormat format, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.ImageEncodingOptions? encodingOptions = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PDFtoImage.Parallel.IParallelPdfProcessor.GetPageCountAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
+PDFtoImage.Parallel.IParallelPdfProcessor.GetPageSizeAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Drawing.SizeF>!
+PDFtoImage.Parallel.IParallelPdfProcessor.GetPageSizesAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<System.Drawing.SizeF>!>!
+PDFtoImage.Parallel.IParallelPdfProcessor.ToImageAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.IParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Collections.Generic.IEnumerable<int>? pages = null, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.IParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Range pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.IParallelPdfProcessor.WarmupAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PDFtoImage.Parallel.ImageEncodingFormat
+PDFtoImage.Parallel.ImageEncodingFormat.Jpeg = 1 -> PDFtoImage.Parallel.ImageEncodingFormat
+PDFtoImage.Parallel.ImageEncodingFormat.Png = 0 -> PDFtoImage.Parallel.ImageEncodingFormat
+PDFtoImage.Parallel.ImageEncodingFormat.Webp = 2 -> PDFtoImage.Parallel.ImageEncodingFormat
+PDFtoImage.Parallel.ImageEncodingOptions
+PDFtoImage.Parallel.ImageEncodingOptions.<Clone>$() -> PDFtoImage.Parallel.ImageEncodingOptions!
+PDFtoImage.Parallel.ImageEncodingOptions.Equals(PDFtoImage.Parallel.ImageEncodingOptions? other) -> bool
+PDFtoImage.Parallel.ImageEncodingOptions.ImageEncodingOptions() -> void
+PDFtoImage.Parallel.ImageEncodingOptions.Quality.get -> int?
+PDFtoImage.Parallel.ImageEncodingOptions.Quality.init -> void
+PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.CommunicationFailed = 15 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.DocumentAccessFailed = 5 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.EncodingFailed = 9 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.InvalidDocument = 1 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.InvalidPassword = 3 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.InvalidRenderOptions = 7 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.PageNotFound = 6 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.PasswordRequired = 2 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.QueueFull = 16 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.RenderFailed = 8 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.ResourceLimitExceeded = 10 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.TemporaryStorageFailed = 11 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.Timeout = 12 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.Unknown = 0 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.UnsupportedDocumentSecurity = 4 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.WorkerCrashed = 13 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionError.WorkerStartupFailed = 14 -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionException.Error.get -> PDFtoImage.Parallel.ParallelConversionError
+PDFtoImage.Parallel.ParallelConversionException.TimeoutPhase.get -> PDFtoImage.Parallel.ParallelTimeoutPhase?
+PDFtoImage.Parallel.ParallelPdfProcessor.EncodeAsync(System.IO.Stream! pdfStream, System.IO.Stream! destination, PDFtoImage.Parallel.ImageEncodingFormat format, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.ImageEncodingOptions? encodingOptions = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PDFtoImage.Parallel.ParallelPdfProcessor.GetPageCountAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
+PDFtoImage.Parallel.ParallelPdfProcessor.GetPageSizeAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Drawing.SizeF>!
+PDFtoImage.Parallel.ParallelPdfProcessor.GetPageSizesAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<System.Drawing.SizeF>!>!
+PDFtoImage.Parallel.ParallelPdfProcessor.ParallelPdfProcessor(PDFtoImage.Parallel.ProcessorOptions! options, System.Diagnostics.Metrics.IMeterFactory? meterFactory) -> void
+PDFtoImage.Parallel.ParallelPdfProcessor.ToImageAsync(System.IO.Stream! pdfStream, System.Index page = default(System.Index), bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.ParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Collections.Generic.IEnumerable<int>? pages = null, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.ParallelPdfProcessor.ToImagesAsync(System.IO.Stream! pdfStream, System.Range pages, bool leaveOpen = false, string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), PDFtoImage.Parallel.RequestPriority priority = PDFtoImage.Parallel.RequestPriority.Default, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
+PDFtoImage.Parallel.ParallelPdfProcessor.WarmupAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PDFtoImage.Parallel.ParallelTimeoutPhase
+PDFtoImage.Parallel.ParallelTimeoutPhase.Queue = 2 -> PDFtoImage.Parallel.ParallelTimeoutPhase
+PDFtoImage.Parallel.ParallelTimeoutPhase.Render = 3 -> PDFtoImage.Parallel.ParallelTimeoutPhase
+PDFtoImage.Parallel.ParallelTimeoutPhase.WorkerStartup = 1 -> PDFtoImage.Parallel.ParallelTimeoutPhase
+PDFtoImage.Parallel.ProcessorOptions.MaxBitmapBytes.get -> long?
+PDFtoImage.Parallel.ProcessorOptions.MaxBitmapBytes.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxJobsPerWorker.get -> int?
+PDFtoImage.Parallel.ProcessorOptions.MaxJobsPerWorker.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxPageCount.get -> int?
+PDFtoImage.Parallel.ProcessorOptions.MaxPageCount.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxParallelismPerDocument.get -> int?
+PDFtoImage.Parallel.ProcessorOptions.MaxParallelismPerDocument.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxPdfBytes.get -> long?
+PDFtoImage.Parallel.ProcessorOptions.MaxPdfBytes.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxRenderPixels.get -> long?
+PDFtoImage.Parallel.ProcessorOptions.MaxRenderPixels.init -> void
+PDFtoImage.Parallel.ProcessorOptions.MaxWorkerLifetime.get -> System.TimeSpan?
+PDFtoImage.Parallel.ProcessorOptions.MaxWorkerLifetime.init -> void
+PDFtoImage.Parallel.ProcessorOptions.QueueTimeout.get -> System.TimeSpan?
+PDFtoImage.Parallel.ProcessorOptions.QueueTimeout.init -> void
+PDFtoImage.Parallel.ProcessorOptions.RenderTimeout.get -> System.TimeSpan?
+PDFtoImage.Parallel.ProcessorOptions.RenderTimeout.init -> void
+PDFtoImage.Parallel.ProcessorOptions.WorkerStartupTimeout.get -> System.TimeSpan?
+PDFtoImage.Parallel.ProcessorOptions.WorkerStartupTimeout.init -> void
+PDFtoImage.Parallel.RequestPriority
+PDFtoImage.Parallel.RequestPriority.Default = 0 -> PDFtoImage.Parallel.RequestPriority
+PDFtoImage.Parallel.RequestPriority.High = 1 -> PDFtoImage.Parallel.RequestPriority
+PDFtoImage.Parallel.RequestPriority.Highest = 2147483647 -> PDFtoImage.Parallel.RequestPriority
+PDFtoImage.Parallel.RequestPriority.Low = -1 -> PDFtoImage.Parallel.RequestPriority
+PDFtoImage.Parallel.RequestPriority.Lowest = -2147483648 -> PDFtoImage.Parallel.RequestPriority
+override PDFtoImage.Parallel.ImageEncodingOptions.Equals(object? obj) -> bool
+override PDFtoImage.Parallel.ImageEncodingOptions.GetHashCode() -> int
+override PDFtoImage.Parallel.ImageEncodingOptions.ToString() -> string!
+static PDFtoImage.Parallel.ImageEncodingOptions.operator !=(PDFtoImage.Parallel.ImageEncodingOptions? left, PDFtoImage.Parallel.ImageEncodingOptions? right) -> bool
+static PDFtoImage.Parallel.ImageEncodingOptions.operator ==(PDFtoImage.Parallel.ImageEncodingOptions? left, PDFtoImage.Parallel.ImageEncodingOptions? right) -> bool

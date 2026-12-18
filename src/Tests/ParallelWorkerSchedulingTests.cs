@@ -514,6 +514,35 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task WorkerRetiresAtTheFirstLifetimeLimit(bool ageFirst)
+        {
+            var clock = new Clock();
+            var first = new FakeWorker();
+            var second = new FakeWorker();
+            var lifetime = TimeSpan.FromMinutes(1);
+            var options = new ProcessorOptions { WorkerCount = 1, MaxWorkerLifetime = lifetime, MaxJobsPerWorker = 2 };
+            await using var pool = new TestPool(options, clock, (attempt, _) =>
+                Task.FromResult<WorkerConnection>(attempt == 1 ? first : second));
+
+            await pool.WarmupAsync(Token);
+            Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token));
+            Assert.IsFalse(first.IsDisposed);
+
+            if (ageFirst)
+                clock.Advance(lifetime);
+            else
+                Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token));
+
+            Assert.IsTrue(first.IsDisposed);
+            Assert.AreEqual(1, pool.Starts);
+            Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token));
+            Assert.AreEqual(2, pool.Starts);
+            Assert.IsFalse(second.IsDisposed);
+        }
+
+        [TestMethod]
         public async Task WorkerLifetimeCanSpanMultipleTimerIntervals()
         {
             var clock = new Clock();
@@ -710,7 +739,7 @@ namespace PDFtoImage.Tests
             using var bitmap = await processor.ToImageAsync(File.OpenRead(path), options: options, cancellationToken: Token);
             using var output = new MemoryStream();
 
-            await processor.EncodeAsync(output, File.OpenRead(path), ImageEncodingFormat.Png, renderOptions: options, cancellationToken: Token);
+            await processor.EncodeAsync(File.OpenRead(path), output, ImageEncodingFormat.Png, options: options, cancellationToken: Token);
             Assert.HasCount(4, outputs);
             Assert.Contains(value => value == ("pdftoimage.parallel.output.pixels", 128L * 64, "render", modeTag), outputs);
             Assert.Contains(value => value == ("pdftoimage.parallel.output.bytes", (long)bitmap.ByteCount, "render", modeTag), outputs);

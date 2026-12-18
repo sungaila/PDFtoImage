@@ -1,7 +1,7 @@
 namespace PDFtoImage.Parallel
 {
     /// <summary>
-    /// Priorities for PDF conversion requests. Use the integral value or supply any <see cref="int"/>.
+    /// Suggested priorities for PDF conversion requests. Cast any <see cref="int"/> to this enum to supply a custom priority.
     /// Higher values are dispatched first when a worker slot becomes available. Equal values are dispatched in
     /// arrival order. Running work is not interrupted and sustained higher-priority traffic can starve lower priorities.
     /// </summary>

@@ -33,8 +33,8 @@ public static class Program
             throw new InvalidOperationException("The worker returned unexpected page metadata.");
 
         using var encoded = new MemoryStream();
-        await processor.EncodeAsync(encoded, input, PDFtoImage.Parallel.ImageEncodingFormat.Png,
-            renderOptions: new PDFtoImage.RenderOptions(Width: 128, Height: 64));
+        await processor.EncodeAsync(input, encoded, PDFtoImage.Parallel.ImageEncodingFormat.Png,
+            options: new PDFtoImage.RenderOptions(Width: 128, Height: 64));
         using var decoded = SkiaSharp.SKBitmap.Decode(encoded.ToArray());
         if (decoded is not { Width: 128, Height: 64 })
             throw new InvalidOperationException("The worker did not encode the expected PNG image.");

@@ -67,6 +67,13 @@ namespace PDFtoImage.Parallel
         public TimeSpan? MaxWorkerLifetime { get; init; }
 
         /// <summary>
+        /// Maximum number of jobs a worker handles before retiring. The default <see langword="null"/> disables this limit.
+        /// Each render, encode, or metadata operation counts once, including failed attempts. Warmup and cleanup do not count.
+        /// If <see cref="MaxWorkerLifetime"/> is also set, the first limit reached triggers retirement.
+        /// </summary>
+        public int? MaxJobsPerWorker { get; init; }
+
+        /// <summary>
         /// How PDFs and images are exchanged with workers. The default
         /// <see cref="ProcessorTransferMode.Ipc"/> transfers data through local pipes.
         /// <see cref="ProcessorTransferMode.MemoryMappedFile"/> uses files and file-backed bitmap mappings.

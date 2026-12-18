@@ -406,7 +406,7 @@ namespace PDFtoImage.Tests
         public async Task MappedModeDeletesPdfAfterEarlyExitAndWorkerError()
         {
             await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 2, TransferMode = ProcessorTransferMode.MemoryMappedFile });
-            await foreach (var image in processor.ToImagesAsync(OpenPdf(), options: new RenderOptions(Dpi: 40), cancellationToken: TestContext!.CancellationToken))
+            await foreach (var image in processor.ToImagesAsync(OpenPdf(), pages: null, options: new RenderOptions(Dpi: 40), cancellationToken: TestContext!.CancellationToken))
             {
                 image.Dispose();
                 break;

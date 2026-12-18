@@ -29,7 +29,7 @@ Create one `ParallelPdfProcessor` and reuse it for multiple conversions. To save
 await using var converter = new PDFtoImage.Parallel.ParallelPdfProcessor();
 using var output = File.Create("page-1.png");
 
-await converter.EncodeAsync(output, File.OpenRead("document.pdf"), PDFtoImage.Parallel.ImageEncodingFormat.Png);
+await converter.EncodeAsync(File.OpenRead("document.pdf"), output, PDFtoImage.Parallel.ImageEncodingFormat.Png);
 ```
 
 To work with a page as a [`SKBitmap`](https://learn.microsoft.com/en-us/dotnet/api/skiasharp.skbitmap?view=skiasharp), use `ToImageAsync`:
@@ -101,8 +101,44 @@ Pass a `ProcessorOptions` instance to the processor constructor. The settings ap
 | `QueueTimeout` | `null` | Optional deadline for acquiring a worker slot after input preparation. |
 | `RenderTimeout` | `null` | Optional deadline per worker operation after startup, including loading, metadata, rendering or encoding and the response. Applies separately to document unloading. |
 | `MaxWorkerLifetime` | `null` | Optional worker age limit measured from the handshake. A busy worker retires after its current job. |
+| `MaxJobsPerWorker` | `null` | Optional positive job count per worker. The worker retires after completing its last allowed job. |
 
 Set positive values for limits and durations. Start, queue, and render timeouts support intervals of up to about 49 days. Pass `PDFtoImage.RenderOptions` to an individual conversion to set its rasterization options.
+
+## Processing API
+
+These methods are available on both `IParallelPdfProcessor` and `ParallelPdfProcessor`.
+
+| Method | Result |
+| --- | --- |
+| `ToImageAsync(pdfStream, page)` | One `SKBitmap`. The first page is the default. |
+| `ToImagesAsync(pdfStream, pages)` | An async sequence for a `Range` or an `IEnumerable<int>`, in the requested order. Omit `pages` or pass `null` to render all pages in document order. |
+| `EncodeAsync(pdfStream, destination, format, page)` | Writes one page as PNG, JPEG, or WebP to a writable stream. The destination stays open. |
+| `GetPageCountAsync(pdfStream)` | The number of pages, without rendering. |
+| `GetPageSizeAsync(pdfStream, page)` | The selected page's width and height in PDF points. The first page is the default. |
+| `GetPageSizesAsync(pdfStream)` | A read-only list of all page sizes in document order, in PDF points. |
+
+Page indices start at zero. Single-page methods accept an `Index`, so `^1` selects the last page. One inch equals 72 PDF points. Rendering methods accept `options` for `RenderOptions`. `EncodeAsync` also accepts `encodingOptions` for format-specific settings.
+
+All processing methods accept `leaveOpen`, `password`, and `cancellationToken`. Use the optional `priority` parameter to set scheduling priority, for example `GetPageCountAsync(pdfStream, priority: RequestPriority.High)`. The default is `RequestPriority.Default` (0). The named priorities are suggestions. Cast any integer to `RequestPriority` to set a custom value, for example `priority: (RequestPriority)31`.
+
+## Telemetry
+
+The .NET meter and activity source are both named `PDFtoImage.Parallel`. When configuring OpenTelemetry, register that name with `AddMeter` for metrics and `AddSource` for traces. The processor can use the host's `IMeterFactory` when supplied.
+
+| Metric (prefix `pdftoimage.parallel.`) | Instrument | Measures |
+| --- | --- | --- |
+| `workers.idle`, `workers.busy` | Observable gauge | Workers available or occupied. |
+| `jobs.queued` | Observable gauge | Worker jobs waiting for a slot. |
+| `workers.starts` | Counter | Worker start attempts, tagged by outcome. |
+| `workers.stops` | Counter | Worker stops, tagged by reason, such as `crashed` or `recycled`. |
+| `jobs.completed` | Counter | Completed worker jobs, including failures, timeouts, and cancellations. |
+| `queue.duration` | Histogram | Seconds spent waiting in the worker queue. |
+| `startup.duration` | Histogram | Seconds spent starting a worker and completing its handshake. |
+| `operation.duration` | Histogram | Seconds spent on the worker operation after startup. |
+| `output.pixels`, `output.bytes` | Counter | Pixels and bytes produced by successful render or encode jobs. Bytes represent the raw bitmap or encoded output. |
+
+Activities use the names `pdftoimage.parallel.render`, `pdftoimage.parallel.encode`, `pdftoimage.parallel.page_count`, `pdftoimage.parallel.page_size`, and `pdftoimage.parallel.page_sizes`. Tags use the `pdftoimage.` prefix and identify the operation (on job metrics), transfer mode, outcome, and error category where applicable. These measurements describe worker jobs. Measure full request latency, memory use, and rejected uploads in the host.
 
 ## Limitations and integration notes
 
@@ -124,7 +160,7 @@ Workers start on demand, so a first conversion can take longer. An application c
 
 A configured `MaxWorkerLifetime` retires idle workers when they expire, or busy workers after their current job. The pool starts replacements on demand. A worker runs PDFium operations one at a time. With several workers, pages from different requests or from the same request can render in parallel. `WorkerCount = 1` provides process isolation with serialized rendering. A worker can reuse a loaded document for page jobs within one request. Other workers can load their own copies, and separate conversion calls are independent even when they refer to the same file.
 
-Recycling is based on worker age. The host can monitor worker memory and choose a lifetime appropriate to the workload. Working set and completed job count do not trigger recycling.
+`MaxJobsPerWorker` counts each worker operation for rendering, encoding, or metadata, including failed attempts. A multi-page conversion can use several jobs. Startup, warmup, and document cleanup do not count. After the last allowed job, the pool closes the command pipe so the worker can exit. If both lifetime limits are configured, whichever is reached first triggers retirement. The host can monitor worker memory and choose limits appropriate to the workload.
 
 The maximum number of simultaneous worker operations is the smaller of the resolved `WorkerCount` and `SlotCount`, or just the resolved worker count when `SlotCount` is `null`. That limit applies across all requests sharing the processor. Document unloading runs independently of the render queue. A worker unloading a PDF still counts toward `WorkerCount`. Each page enumeration schedules ahead by up to twice that effective limit, bounded by the number of requested pages and by `MaxParallelismPerDocument` if set. Results are yielded in the requested order. A slow page can keep later finished bitmaps waiting.
 
@@ -205,3 +241,68 @@ PDFtoImage.Parallel starts another instance of the consuming application in work
 CoreCLR uses a startup hook. Leave `System.StartupHookProvider.IsSupported` enabled. The package enables startup-hook support for trimmed CoreCLR publishes. Native AOT enters the worker through a module initializer.
 
 When an apphost is available, the library can launch the application's executable directly. For managed applications published without an apphost, it can fall back to `dotnet exec`. In that case, ensure the worker's environment can resolve `dotnet` and that the application files and the appropriate runtime are available. Test an actual render from the published application under the same identity and process restrictions used in production. A successful application startup alone does not exercise worker startup.
+
+## Minimal ASP.NET Core example
+
+Use this as `Program.cs` in a .NET 11 ASP.NET Core project that references `PDFtoImage.Parallel`. The only route, `POST /render`, reads a PDF from the raw request body and returns the first page as a PNG. A singleton processor uses memory-mapped transfer, explicit worker timeouts, and a request-linked conversion deadline. The route maps input errors, limits, and worker failures to HTTP status codes before it sends the buffered PNG. For a public endpoint, also apply [host admission limits](#bound-request-admission-and-execution-in-the-host).
+
+```csharp
+using PDFtoImage.Parallel;
+
+const long maxPdfBytes = 16 * 1024 * 1024;
+var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = maxPdfBytes);
+builder.Services.AddSingleton<IParallelPdfProcessor>(_ => new ParallelPdfProcessor(new ProcessorOptions
+{
+    WorkerCount = 2,
+    TransferMode = ProcessorTransferMode.MemoryMappedFile,
+    WorkerStartupTimeout = TimeSpan.FromSeconds(10),
+    QueueTimeout = TimeSpan.FromSeconds(5),
+    RenderTimeout = TimeSpan.FromSeconds(15),
+    MaxPdfBytes = maxPdfBytes,
+    MaxPageCount = 200,
+    MaxRenderPixels = 10_000_000
+}));
+
+var app = builder.Build();
+app.MapPost("/render", async Task<IResult> (HttpContext http, IParallelPdfProcessor processor) =>
+{
+    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+    deadline.CancelAfter(TimeSpan.FromSeconds(30));
+    using var png = new MemoryStream();
+
+    try
+    {
+        await processor.EncodeAsync(http.Request.Body, png, ImageEncodingFormat.Png, leaveOpen: true,
+            options: new PDFtoImage.RenderOptions(Dpi: 150), cancellationToken: deadline.Token);
+        return Results.File(png.ToArray(), "image/png");
+    }
+    catch (BadHttpRequestException error)
+    {
+        return Results.StatusCode(error.StatusCode);
+    }
+    catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
+    {
+        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+    }
+    catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+    {
+        return Results.StatusCode(504);
+    }
+    catch (ParallelConversionException error)
+    {
+        return Results.StatusCode(error.Error switch
+        {
+            ParallelConversionError.InvalidDocument => 400,
+            ParallelConversionError.PasswordRequired or ParallelConversionError.InvalidPassword or
+                ParallelConversionError.UnsupportedDocumentSecurity => 422,
+            ParallelConversionError.ResourceLimitExceeded => 413,
+            ParallelConversionError.Timeout when error.TimeoutPhase == ParallelTimeoutPhase.Render => 504,
+            ParallelConversionError.Timeout or ParallelConversionError.WorkerStartupFailed => 503,
+            ParallelConversionError.WorkerCrashed or ParallelConversionError.CommunicationFailed => 502,
+            _ => 500
+        });
+    }
+});
+app.Run();
+```

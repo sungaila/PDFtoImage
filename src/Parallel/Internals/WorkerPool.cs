@@ -14,6 +14,7 @@ namespace PDFtoImage.Parallel.Internals
         {
             internal WorkerConnection? Worker;
             internal long StartedAt;
+            internal int Jobs;
             internal bool Starting;
         }
 
@@ -50,6 +51,7 @@ namespace PDFtoImage.Parallel.Internals
         private readonly TimeSpan? _queueTimeout;
         private readonly TimeSpan? _renderTimeout;
         private readonly TimeSpan? _workerLifetime;
+        private readonly int? _maxJobsPerWorker;
         private readonly TimeProvider _clock;
         private readonly ITimer? _retirementTimer;
         private readonly ParallelTelemetry _telemetry;
@@ -82,6 +84,7 @@ namespace PDFtoImage.Parallel.Internals
             _queueTimeout = options.QueueTimeout;
             _renderTimeout = options.RenderTimeout;
             _workerLifetime = options.MaxWorkerLifetime;
+            _maxJobsPerWorker = options.MaxJobsPerWorker;
             _clock = timeProvider ?? TimeProvider.System;
             _telemetry = telemetry ?? ParallelTelemetry.For(null);
             if (_workerLifetime != null)
@@ -303,6 +306,9 @@ namespace PDFtoImage.Parallel.Internals
 
                 try
                 {
+                    if (_maxJobsPerWorker.HasValue && !token.IsCancellationRequested)
+                        slot.Jobs++;
+
                     var result = await worker.ExecuteAsync(request, (count, ct) => execute(worker, count, ct), token).ConfigureAwait(false);
 
                     if (token.IsCancellationRequested)
@@ -537,6 +543,7 @@ namespace PDFtoImage.Parallel.Internals
                     ObjectDisposedException.ThrowIf(_disposed, typeof(ParallelPdfProcessor));
                     slot.Worker = started;
                     slot.StartedAt = _clock.GetTimestamp();
+                    slot.Jobs = 0;
                     slot.Starting = false;
                     PublishStateLocked();
                 }
@@ -661,26 +668,53 @@ namespace PDFtoImage.Parallel.Internals
             _retirementTimer.Change(dueTime, Timeout.InfiniteTimeSpan);
         }
 
-        private Task ReturnWorkerAsync(Slot slot)
+        private async Task ReturnWorkerAsync(Slot slot)
         {
             Guid? pendingUnload = null;
+            WorkerConnection? retired = null;
 
             lock (_gate)
             {
                 slot.Starting = false;
                 _leased--;
 
-                // A new job can be cancelled after acquiring the slot but before replacing
-                // the previous PDF. Its owner may have released it while the slot was busy.
-                if (slot.Worker?.LoadedDocument is { Released: true } document)
+                if (slot.Worker is { } worker && _maxJobsPerWorker is int maximum && slot.Jobs >= maximum)
+                {
+                    retired = worker;
+                    slot.Worker = null;
+                }
+                else if (slot.Worker?.LoadedDocument is { Released: true } document)
+                {
+                    // Cancellation before the next load can leave a released PDF in the worker.
                     pendingUnload = document.Id;
+                }
                 else
                     _available.Add(slot);
 
                 PumpLocked();
             }
 
-            return pendingUnload is Guid id ? ReleaseDocumentFromIdleSlotAsync(slot, id) : Task.CompletedTask;
+            if (retired != null)
+            {
+                try
+                {
+                    retired.Retire();
+                    _telemetry.WorkerStopped("recycled");
+                }
+                catch (Exception exception)
+                {
+                    lock (_gate)
+                        _retirementErrors.Add(exception);
+                }
+                finally
+                {
+                    ReturnIdleSlot(slot);
+                }
+            }
+            else if (pendingUnload is Guid id)
+            {
+                await ReleaseDocumentFromIdleSlotAsync(slot, id).ConfigureAwait(false);
+            }
         }
 
         private void ReturnIdleSlot(Slot slot)

@@ -75,6 +75,7 @@ namespace PDFtoImage.Parallel
             ValidateDuration(options.QueueTimeout, nameof(options.QueueTimeout));
             ValidateDuration(options.RenderTimeout, nameof(options.RenderTimeout));
             ValidateDuration(options.MaxWorkerLifetime, nameof(options.MaxWorkerLifetime), TimeSpan.MaxValue);
+            ValidateLimit(options.MaxJobsPerWorker, nameof(options.MaxJobsPerWorker));
 
             var count = options.WorkerCount ?? Environment.ProcessorCount;
 
@@ -206,64 +207,42 @@ namespace PDFtoImage.Parallel
         }
 
         /// <inheritdoc />
-        public Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImageAsync(0, pdfStream, page, leaveOpen, password, options, cancellationToken);
+        public Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.RenderPageAsync(pdf, page, options, token, (int)priority), cancellationToken);
 
-        // The required leading integer separates these overloads from the existing stream-first API.
+        // The range overload requires a Range argument.
 #pragma warning disable RS0026
         /// <inheritdoc />
-        public Task<SKBitmap> ToImageAsync(int priority, Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.RenderPageAsync(pdf, page, options, token, priority), cancellationToken);
+        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            ToImagesFromStreamAsync(pdfStream, PageSelection.FromRange(pages), leaveOpen, password, options, (int)priority, cancellationToken);
 
         /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesAsync(0, pdfStream, leaveOpen, password, options, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesAsync(0, pdfStream, pages, leaveOpen, password, options, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesAsync(0, pdfStream, pages, leaveOpen, password, options, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(int priority, Stream pdfStream, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesFromStreamAsync(pdfStream, PageSelection.All, leaveOpen, password, options, priority, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(int priority, Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesFromStreamAsync(pdfStream, PageSelection.FromRange(pages), leaveOpen, password, options, priority, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(int priority, Stream pdfStream, IEnumerable<int> pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default)
-        {
-            ArgumentNullException.ThrowIfNull(pages);
-
-            return ToImagesFromPagesAsync(pdfStream, pages, leaveOpen, password, options, priority, cancellationToken);
-        }
+        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int>? pages = null, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            pages == null
+                ? ToImagesFromStreamAsync(pdfStream, PageSelection.All, leaveOpen, password, options, (int)priority, cancellationToken)
+                : ToImagesFromPagesAsync(pdfStream, pages, leaveOpen, password, options, (int)priority, cancellationToken);
 
 #pragma warning restore RS0026
 
         /// <inheritdoc />
-        public Task<int> GetPageCountAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, int priority = 0, CancellationToken cancellationToken = default) =>
-            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageCountAsync(pdf, token, priority), cancellationToken);
+        public Task<int> GetPageCountAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageCountAsync(pdf, token, (int)priority), cancellationToken);
 
         /// <inheritdoc />
-        public Task<SizeF> GetPageSizeAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, int priority = 0, CancellationToken cancellationToken = default) =>
-            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizeAsync(pdf, page, priority, token), cancellationToken);
+        public Task<SizeF> GetPageSizeAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizeAsync(pdf, page, (int)priority, token), cancellationToken);
 
         /// <inheritdoc />
-        public Task<IReadOnlyList<SizeF>> GetPageSizesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, int priority = 0, CancellationToken cancellationToken = default) =>
-            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizesAsync(pdf, priority, token), cancellationToken);
+        public Task<IReadOnlyList<SizeF>> GetPageSizesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizesAsync(pdf, (int)priority, token), cancellationToken);
 
         /// <inheritdoc />
         public Task WarmupAsync(CancellationToken cancellationToken = default) => _pool.WarmupAsync(cancellationToken);
 
         /// <inheritdoc />
-        public async Task EncodeAsync(Stream destination, Stream pdfStream, ImageEncodingFormat format, Index page = default,
-            bool leaveOpen = false, string? password = null, RenderOptions renderOptions = default,
-            ImageEncodingOptions? encodingOptions = null, int priority = 0, CancellationToken cancellationToken = default)
+        public async Task EncodeAsync(Stream pdfStream, Stream destination, ImageEncodingFormat format, Index page = default,
+            bool leaveOpen = false, string? password = null, RenderOptions options = default,
+            ImageEncodingOptions? encodingOptions = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(destination);
             ArgumentNullException.ThrowIfNull(pdfStream);
@@ -282,7 +261,7 @@ namespace PDFtoImage.Parallel
             {
                 var quality = encodingOptions?.Quality ?? 100;
                 var encoded = await RunOnDocumentAsync(pdf, (input, token) =>
-                    _pool.EncodePageAsync(input, page, renderOptions, format, quality, priority, token), request.Token).ConfigureAwait(false);
+                    _pool.EncodePageAsync(input, page, options, format, quality, (int)priority, token), request.Token).ConfigureAwait(false);
 
                 try
                 {

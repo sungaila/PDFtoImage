@@ -61,11 +61,28 @@ namespace PDFtoImage.Tests
                 new() { RenderTimeout = Timeout.InfiniteTimeSpan },
                 new() { RenderTimeout = TimeSpan.FromMilliseconds(uint.MaxValue) },
                 new() { MaxWorkerLifetime = Timeout.InfiniteTimeSpan },
-                new() { MaxWorkerLifetime = TimeSpan.Zero }
+                new() { MaxWorkerLifetime = TimeSpan.Zero },
+                new() { MaxJobsPerWorker = 0 },
+                new() { MaxJobsPerWorker = -1 }
             })
             {
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new ParallelPdfProcessor(options));
             }
+        }
+
+        [TestMethod]
+        public async Task WorkerExitsAfterCompletingItsLastJob()
+        {
+            await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1, MaxJobsPerWorker = 1 });
+
+            await processor.WarmupAsync(Token);
+
+            using var worker = Process.GetProcessById(processor.WorkerProcessIds.Single());
+            var exit = worker.WaitForExitAsync(Token);
+
+            Assert.AreEqual(Conversion.GetPageCount(Pdf), await processor.GetPageCountAsync(OpenPdf(), cancellationToken: Token));
+            await exit.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            Assert.IsEmpty(processor.WorkerProcessIds);
         }
 
         [TestMethod]
@@ -123,15 +140,15 @@ namespace PDFtoImage.Tests
                 });
                 IParallelPdfProcessor contract = processor;
                 using var keepOpen = OpenPdf();
-                Assert.AreEqual(sizes.Count, await contract.GetPageCountAsync(keepOpen, leaveOpen: true, priority: 31, cancellationToken: Token));
+                Assert.AreEqual(sizes.Count, await contract.GetPageCountAsync(keepOpen, leaveOpen: true, priority: (RequestPriority)31, cancellationToken: Token));
                 Assert.IsTrue(keepOpen.CanRead);
                 Assert.AreEqual(sizes[0], await contract.GetPageSizeAsync(OpenPdf(), 0, cancellationToken: Token));
                 var owned = OpenPdf();
-                Assert.AreEqual(sizes[^1], await contract.GetPageSizeAsync(owned, ^1, cancellationToken: Token));
+                Assert.AreEqual(sizes[^1], await contract.GetPageSizeAsync(owned, ^1, priority: RequestPriority.High, cancellationToken: Token));
                 Assert.IsFalse(owned.CanRead);
-                Assert.AreSequenceEqual(sizes, await contract.GetPageSizesAsync(OpenPdf(), cancellationToken: Token));
+                Assert.AreSequenceEqual(sizes, await contract.GetPageSizesAsync(OpenPdf(), priority: RequestPriority.Low, cancellationToken: Token));
                 await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => contract.GetPageSizeAsync(OpenPdf(), ^0, cancellationToken: Token));
-                using var actual = await contract.ToImageAsync(int.MinValue, File.OpenRead(PdfPath), options: Small, cancellationToken: Token);
+                using var actual = await contract.ToImageAsync(File.OpenRead(PdfPath), options: Small, priority: RequestPriority.Lowest, cancellationToken: Token);
                 TestUtils.AssertBitmapsEqual(expected, actual);
                 Assert.IsEmpty(directory.GetFileSystemInfos());
             }
@@ -177,8 +194,8 @@ namespace PDFtoImage.Tests
                     var processIds = processor.WorkerProcessIds;
                     Assert.HasCount(1, processIds);
                     using var output = new MemoryStream();
-                    error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() => processor.EncodeAsync(output, OpenPdf(),
-                        ImageEncodingFormat.Png, renderOptions: Small, cancellationToken: Token));
+                    error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() => processor.EncodeAsync(OpenPdf(), output,
+                        ImageEncodingFormat.Png, options: Small, cancellationToken: Token));
                     Assert.AreEqual(ParallelConversionError.ResourceLimitExceeded, error.Error);
                     Assert.AreEqual(0L, output.Length);
                     Assert.AreSequenceEqual(processIds, processor.WorkerProcessIds);
@@ -245,7 +262,7 @@ namespace PDFtoImage.Tests
                 var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(async () =>
                 {
                     if (encode)
-                        await processor.EncodeAsync(output, File.OpenRead(PdfPath), ImageEncodingFormat.Png, renderOptions: Small, cancellationToken: Token);
+                        await processor.EncodeAsync(File.OpenRead(PdfPath), output, ImageEncodingFormat.Png, options: Small, cancellationToken: Token);
                     else
                         (await processor.ToImageAsync(File.OpenRead(PdfPath), options: Small, cancellationToken: Token)).Dispose();
                 });
@@ -325,8 +342,10 @@ namespace PDFtoImage.Tests
                 using var output = new NonSeekableOutput();
                 using var pdf = OpenPdf();
 
-                await processor.EncodeAsync(output, pdf, format, page: ^1, leaveOpen: true,
-                    renderOptions: render, encodingOptions: new ImageEncodingOptions { Quality = quality }, cancellationToken: Token);
+                IParallelPdfProcessor contract = processor;
+
+                await contract.EncodeAsync(pdf, output, format, page: ^1, leaveOpen: true,
+                    options: render, encodingOptions: new ImageEncodingOptions { Quality = quality }, priority: RequestPriority.High, cancellationToken: Token);
 
                 Assert.IsTrue(pdf.CanRead);
                 Assert.IsTrue(output.CanWrite);
@@ -391,14 +410,14 @@ namespace PDFtoImage.Tests
             using var output = new MemoryStream();
             using var readOnly = new MemoryStream([], writable: false);
 
-            await Assert.ThrowsExactlyAsync<ArgumentException>(() => processor.EncodeAsync(readOnly, pdf, ImageEncodingFormat.Png, cancellationToken: Token));
-            await Assert.ThrowsExactlyAsync<ArgumentException>(() => processor.EncodeAsync(output, pdf, ImageEncodingFormat.Png,
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => processor.EncodeAsync(pdf, readOnly, ImageEncodingFormat.Png, cancellationToken: Token));
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => processor.EncodeAsync(pdf, output, ImageEncodingFormat.Png,
                 encodingOptions: new ImageEncodingOptions { Quality = 100 }, cancellationToken: Token));
-            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(output, pdf, ImageEncodingFormat.Webp,
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(pdf, output, ImageEncodingFormat.Webp,
                 encodingOptions: new ImageEncodingOptions { Quality = -1 }, cancellationToken: Token));
-            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(output, pdf, ImageEncodingFormat.Jpeg,
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(pdf, output, ImageEncodingFormat.Jpeg,
                 encodingOptions: new ImageEncodingOptions { Quality = 101 }, cancellationToken: Token));
-            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(output, pdf, (ImageEncodingFormat)37, cancellationToken: Token));
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => processor.EncodeAsync(pdf, output, (ImageEncodingFormat)37, cancellationToken: Token));
             await Assert.ThrowsExactlyAsync<ArgumentException>(() => processor.EncodeAsync(output, output, ImageEncodingFormat.Png, cancellationToken: Token));
             Assert.IsTrue(pdf.CanRead && output.CanWrite && readOnly.CanRead);
             Assert.IsEmpty(processor.WorkerProcessIds);
@@ -424,8 +443,8 @@ namespace PDFtoImage.Tests
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
             using var output = new CancellingOutput(cancellation);
 
-            await Assert.ThrowsAsync<OperationCanceledException>(() => processor.EncodeAsync(output, OpenPdf(), ImageEncodingFormat.Png,
-                renderOptions: Small, cancellationToken: cancellation.Token));
+            await Assert.ThrowsAsync<OperationCanceledException>(() => processor.EncodeAsync(OpenPdf(), output, ImageEncodingFormat.Png,
+                options: Small, cancellationToken: cancellation.Token));
             Assert.IsTrue(output.CanWrite);
             Assert.IsGreaterThan(0L, output.Length);
         }
@@ -476,13 +495,13 @@ namespace PDFtoImage.Tests
                 using var input = OpenPdf();
                 using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
-                await Assert.ThrowsAsync<OperationCanceledException>(() => processor.EncodeAsync(output, input, ImageEncodingFormat.Png,
+                await Assert.ThrowsAsync<OperationCanceledException>(() => processor.EncodeAsync(input, output, ImageEncodingFormat.Png,
                     leaveOpen: true, cancellationToken: new CancellationToken(true)));
                 Assert.IsTrue(input.CanRead);
                 Assert.IsFalse(output.Writing.Task.IsCompleted);
                 Assert.IsEmpty(processor.WorkerProcessIds);
 
-                var encoding = processor.EncodeAsync(output, input, ImageEncodingFormat.Png, renderOptions: Small, cancellationToken: cancel.Token);
+                var encoding = processor.EncodeAsync(input, output, ImageEncodingFormat.Png, options: Small, cancellationToken: cancel.Token);
 
                 await output.Writing.Task.WaitAsync(TimeSpan.FromSeconds(15), Token);
 
@@ -512,8 +531,8 @@ namespace PDFtoImage.Tests
             {
                 await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1, TransferMode = mode, TempDirectory = directory.FullName });
                 using var failing = new FailingOutput();
-                var error = await Assert.ThrowsExactlyAsync<IOException>(() => processor.EncodeAsync(failing, OpenPdf(),
-                    ImageEncodingFormat.Png, renderOptions: Small, cancellationToken: Token));
+                var error = await Assert.ThrowsExactlyAsync<IOException>(() => processor.EncodeAsync(OpenPdf(), failing,
+                    ImageEncodingFormat.Png, options: Small, cancellationToken: Token));
                 Assert.AreSame(failing.Failure, error);
                 Assert.IsTrue(failing.CanWrite);
                 var ids = processor.WorkerProcessIds;
@@ -522,7 +541,7 @@ namespace PDFtoImage.Tests
 
                 using var blocked = new BlockingOutput();
                 using var pdf = OpenPdf();
-                var conversion = processor.EncodeAsync(blocked, pdf, ImageEncodingFormat.Png, renderOptions: Small, cancellationToken: Token);
+                var conversion = processor.EncodeAsync(pdf, blocked, ImageEncodingFormat.Png, options: Small, cancellationToken: Token);
                 await blocked.Writing.Task.WaitAsync(Token);
                 Assert.IsFalse(pdf.CanRead);
                 Assert.IsGreaterThan(0, await processor.GetPageCountAsync(OpenPdf(), cancellationToken: Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
@@ -536,74 +555,6 @@ namespace PDFtoImage.Tests
             {
                 directory.Delete();
             }
-        }
-
-        private sealed class LegacyProcessor : IParallelPdfProcessor
-        {
-            internal Index LastPage { get; private set; }
-
-            public Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null,
-                RenderOptions options = default, CancellationToken cancellationToken = default)
-            {
-                LastPage = page;
-                return Task.FromResult(new SKBitmap(1, 1));
-            }
-
-            public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null,
-                RenderOptions options = default, CancellationToken cancellationToken = default) => AsyncEnumerable.Empty<SKBitmap>();
-
-            public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null,
-                RenderOptions options = default, CancellationToken cancellationToken = default) => AsyncEnumerable.Empty<SKBitmap>();
-
-            public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen = false, string? password = null,
-                RenderOptions options = default, CancellationToken cancellationToken = default) => AsyncEnumerable.Empty<SKBitmap>();
-
-            public void Dispose() { }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-
-        [TestMethod]
-        public async Task ExistingCallsAndLegacyImplementationsRemainUsable()
-        {
-            await using var legacy = new LegacyProcessor();
-            IParallelPdfProcessor contract = legacy;
-            using var pdf = OpenPdf();
-
-            // These exact calls must stay unambiguous when new optional parameters are added.
-            using var oldCall = await contract.ToImageAsync(pdf, default, cancellationToken: TestContext!.CancellationToken);
-            using var positional = await contract.ToImageAsync(pdf, 2, cancellationToken: TestContext.CancellationToken);
-
-            Assert.AreEqual(new Index(2), legacy.LastPage);
-
-            Func<Stream, Index, bool, string?, RenderOptions, CancellationToken, Task<SKBitmap>> oldGroup = contract.ToImageAsync;
-            using var methodGroup = await oldGroup(pdf, 1, true, null, default, Token);
-            using var forwarded = await contract.ToImageAsync(0, pdf, ^1, cancellationToken: Token);
-
-            Assert.AreEqual(^1, legacy.LastPage);
-            Assert.IsEmpty(await contract.ToImagesAsync(0, pdf, cancellationToken: Token).ToArrayAsync(Token));
-            Assert.IsEmpty(await contract.ToImagesAsync(0, pdf, 0..1, cancellationToken: Token).ToArrayAsync(Token));
-            Assert.IsEmpty(await contract.ToImagesAsync(0, pdf, [1, 0], cancellationToken: Token).ToArrayAsync(Token));
-        }
-
-        [TestMethod]
-        public async Task UnsupportedLegacyOperationsLeaveBothStreamsOpen()
-        {
-            await using IParallelPdfProcessor contract = new LegacyProcessor();
-            using var pdf = OpenPdf();
-            using var output = new MemoryStream();
-
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.ToImageAsync(42, pdf, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.ToImagesAsync(42, pdf, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.ToImagesAsync(42, pdf, 0..1, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.ToImagesAsync(42, pdf, [1, 0], cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.GetPageCountAsync(pdf, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.GetPageSizeAsync(pdf, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.GetPageSizesAsync(pdf, cancellationToken: Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.WarmupAsync(Token));
-            Assert.ThrowsExactly<NotSupportedException>(() => contract.EncodeAsync(output, pdf, ImageEncodingFormat.Png, cancellationToken: Token));
-            Assert.IsTrue(pdf.CanRead);
-            Assert.IsTrue(output.CanWrite);
-            Assert.AreEqual(0L, output.Length);
         }
     }
 }

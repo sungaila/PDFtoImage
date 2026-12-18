@@ -32,8 +32,8 @@ namespace PDFtoImage.FrameworkTests.AspNetCore
                 return Results.Problem("Unexpected PDF page metadata.");
 
             using var output = new MemoryStream();
-            await processor.EncodeAsync(output, input, PDFtoImage.Parallel.ImageEncodingFormat.Png,
-                renderOptions: new PDFtoImage.RenderOptions(Width: 128, Height: 64), cancellationToken: cancellationToken);
+            await processor.EncodeAsync(input, output, PDFtoImage.Parallel.ImageEncodingFormat.Png,
+                options: new PDFtoImage.RenderOptions(Width: 128, Height: 64), cancellationToken: cancellationToken);
             return Results.File(output.ToArray(), "image/png");
         }
 

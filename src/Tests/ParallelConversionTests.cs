@@ -61,6 +61,7 @@ namespace PDFtoImage.Tests
                 OpenPdf(pdf),
                 pages,
                 options: TestRenderOptions,
+                priority: RequestPriority.High,
 
                 cancellationToken: TestContext!.CancellationToken))
             {

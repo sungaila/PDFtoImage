@@ -465,7 +465,11 @@ namespace PDFtoImage.Parallel.Internals
                 ExceptionDispatchInfo.Throw(error);
         }
 
-        public virtual void Dispose()
+        public virtual void Dispose() => DisposeCore(graceful: false);
+
+        internal void Retire() => DisposeCore(graceful: true);
+
+        private void DisposeCore(bool graceful)
         {
             lock (_disposeGate)
             {
@@ -476,6 +480,11 @@ namespace PDFtoImage.Parallel.Internals
                 try
                 {
                     _stream.Dispose();
+
+                    // Closing the command pipe lets an idle worker leave its command loop.
+                    // Keep the macOS lifetime pipe open until it has had a chance to exit.
+                    if (graceful && _process != null && _process.TryWaitForExit(TimeSpan.FromSeconds(5), out _))
+                        Interlocked.Exchange(ref _process, null)?.Dispose();
                 }
                 finally
                 {
