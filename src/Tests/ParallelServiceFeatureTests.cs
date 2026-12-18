@@ -570,8 +570,8 @@ namespace PDFtoImage.Tests
             using var pdf = OpenPdf();
 
             // These exact calls must stay unambiguous when new optional parameters are added.
-            using var oldCall = await contract.ToImageAsync(pdf, default);
-            using var positional = await contract.ToImageAsync(pdf, 2);
+            using var oldCall = await contract.ToImageAsync(pdf, default, cancellationToken: TestContext!.CancellationToken);
+            using var positional = await contract.ToImageAsync(pdf, 2, cancellationToken: TestContext.CancellationToken);
 
             Assert.AreEqual(new Index(2), legacy.LastPage);
 

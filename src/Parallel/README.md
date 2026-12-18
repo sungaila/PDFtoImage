@@ -23,7 +23,16 @@ It handles:
 * Ability to launch child processes and use local pipes
 
 ## Getting started
-Create one `ParallelPdfProcessor` and reuse it for multiple conversions:
+Create one `ParallelPdfProcessor` and reuse it for multiple conversions. To save the first page of a PDF as a PNG, use `EncodeAsync`:
+
+```csharp
+await using var converter = new PDFtoImage.Parallel.ParallelPdfProcessor();
+using var output = File.Create("page-1.png");
+
+await converter.EncodeAsync(output, File.OpenRead("document.pdf"), PDFtoImage.Parallel.ImageEncodingFormat.Png);
+```
+
+To work with a page as a [`SKBitmap`](https://learn.microsoft.com/en-us/dotnet/api/skiasharp.skbitmap?view=skiasharp), use `ToImageAsync`:
 
 ```csharp
 await using var converter = new PDFtoImage.Parallel.ParallelPdfProcessor();

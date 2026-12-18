@@ -119,7 +119,7 @@ namespace PDFtoImage.Tests
                     var alarms = _alarms.Where(a => a.Due <= _timestamp).ToArray();
                     foreach (var alarm in alarms)
                         alarm.Due = long.MaxValue;
-                    due = alarms.Select(a => a.Fire).ToArray();
+                    due = [.. alarms.Select(a => a.Fire)];
                 }
                 foreach (var fire in due)
                     fire();
@@ -256,7 +256,7 @@ namespace PDFtoImage.Tests
             poolField.SetValue(processor, pool);
 
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            await using var pages = processor.ToImagesAsync(new MemoryStream([0])).GetAsyncEnumerator(cancel.Token);
+            await using var pages = processor.ToImagesAsync(new MemoryStream([0]), cancellationToken: TestContext!.CancellationToken).GetAsyncEnumerator(cancel.Token);
             var first = pages.MoveNextAsync().AsTask();
             try
             {
@@ -302,10 +302,10 @@ namespace PDFtoImage.Tests
             var dropped = pool.GetPageCountAsync(Request(5), cancel.Token, int.MaxValue);
             cancel.Cancel();
             await Assert.ThrowsAsync<OperationCanceledException>(() => dropped);
-            Assert.AreSequenceEqual(new byte[] { 0 }, order.ToArray());
+            Assert.AreSequenceEqual(new byte[] { 0 }, [.. order]);
             release.TrySetResult();
             await Task.WhenAll(first, lowest, high, same, highest).WaitAsync(Token);
-            Assert.AreSequenceEqual(new byte[] { 0, 4, 2, 3, 1 }, order.ToArray());
+            Assert.AreSequenceEqual(new byte[] { 0, 4, 2, 3, 1 }, [.. order]);
             Assert.AreEqual(1, pool.Starts);
         }
 
@@ -787,7 +787,7 @@ namespace PDFtoImage.Tests
             using var activityListener = new ActivityListener
             {
                 ShouldListenTo = source => source.Name == "PDFtoImage.Parallel",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                Sample = (ref _) => ActivitySamplingResult.AllData,
                 ActivityStopped = traces.Enqueue
             };
             ActivitySource.AddActivityListener(activityListener);
