@@ -34,7 +34,8 @@ namespace PDFtoImage.Tests
                 start(Interlocked.Increment(ref Starts), cancellationToken);
         }
 
-        private sealed class FakeWorker(Func<PdfRequest, CancellationToken, Task>? run = null, Stream? stream = null)
+        private sealed class FakeWorker(Func<PdfRequest, CancellationToken, Task>? run = null, Stream? stream = null,
+            Func<CancellationToken, Task>? retire = null)
             : WorkerConnection(stream ?? Stream.Null)
         {
             internal override async Task<T> ExecuteAsync<T>(PdfRequest request,
@@ -43,6 +44,14 @@ namespace PDFtoImage.Tests
                 if (run != null)
                     await run(request, cancellationToken);
                 return await execute(3, cancellationToken);
+            }
+
+            internal override async Task RetireAsync(CancellationToken shutdownToken)
+            {
+                if (retire != null)
+                    await retire(shutdownToken);
+
+                await base.RetireAsync(shutdownToken);
             }
         }
 
@@ -540,6 +549,108 @@ namespace PDFtoImage.Tests
             Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token));
             Assert.AreEqual(2, pool.Starts);
             Assert.IsFalse(second.IsDisposed);
+        }
+
+        [TestMethod]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        [DataRow(true, false)]
+        public async Task RetirementReturnsTheJobResultButReservesTheSlotUntilExit(bool ageLimit, bool retireAfterJob)
+        {
+            var clock = new Clock();
+            var lifetime = TimeSpan.FromMinutes(1);
+            var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishJob = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var retiring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = new FakeWorker(async (_, token) =>
+            {
+                running.TrySetResult();
+                await finishJob.Task.WaitAsync(token);
+            }, retire: _ =>
+            {
+                retiring.TrySetResult();
+
+                return exit.Task;
+            });
+            var options = new ProcessorOptions
+            {
+                WorkerCount = 1,
+                MaxWorkerLifetime = ageLimit ? lifetime : null,
+                MaxJobsPerWorker = ageLimit ? null : 1
+            };
+            await using var pool = new TestPool(options, clock, (attempt, _) =>
+                Task.FromResult<WorkerConnection>(attempt == 1 ? first : new FakeWorker()));
+            var timeout = TimeSpan.FromSeconds(5);
+
+            try
+            {
+                var job = pool.GetPageCountAsync(Request(), Token);
+
+                await running.Task.WaitAsync(timeout, Token);
+                if (ageLimit && retireAfterJob)
+                {
+                    clock.Advance(lifetime);
+                    Assert.IsFalse(retiring.Task.IsCompleted);
+                }
+
+                finishJob.SetResult();
+                Assert.AreEqual(3, await job.WaitAsync(timeout, Token));
+
+                if (ageLimit && !retireAfterJob)
+                    clock.Advance(lifetime);
+
+                await retiring.Task.WaitAsync(timeout, Token);
+
+                var queued = pool.GetPageCountAsync(Request(2), Token);
+
+                Assert.IsFalse(queued.IsCompleted);
+                Assert.AreEqual(1, pool.Starts);
+                exit.SetResult();
+                Assert.AreEqual(3, await queued.WaitAsync(timeout, Token));
+                Assert.AreEqual(2, pool.Starts);
+            }
+            finally
+            {
+                finishJob.TrySetResult();
+                exit.TrySetResult();
+            }
+        }
+
+        [TestMethod]
+        public async Task DisposeAsyncWaitsForRetirementAfterCancellingItsGracePeriod()
+        {
+            var retiring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var worker = new FakeWorker(retire: async shutdownToken =>
+            {
+                using var registration = shutdownToken.Register(() => cancelled.TrySetResult());
+
+                retiring.SetResult();
+                await exit.Task;
+            });
+            await using var pool = new TestPool(new ProcessorOptions { MaxJobsPerWorker = 1 }, new Clock(),
+                (_, _) => Task.FromResult<WorkerConnection>(worker));
+            var timeout = TimeSpan.FromSeconds(5);
+
+            try
+            {
+                Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token).WaitAsync(timeout, Token));
+                await retiring.Task.WaitAsync(timeout, Token);
+
+                var disposal = pool.DisposeAsync().AsTask();
+
+                await cancelled.Task.WaitAsync(timeout, Token);
+                Assert.IsFalse(disposal.IsCompleted);
+                exit.SetResult();
+                await disposal.WaitAsync(timeout, Token);
+                Assert.IsTrue(worker.IsDisposed);
+            }
+            finally
+            {
+                exit.TrySetResult();
+            }
         }
 
         [TestMethod]

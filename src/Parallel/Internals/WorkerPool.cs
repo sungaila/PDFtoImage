@@ -16,6 +16,7 @@ namespace PDFtoImage.Parallel.Internals
             internal long StartedAt;
             internal int Jobs;
             internal bool Starting;
+            internal bool ExitUnconfirmed;
         }
 
         private sealed class Waiter(int priority, long sequence, CancellationToken token) : IComparable<Waiter>
@@ -527,7 +528,14 @@ namespace PDFtoImage.Parallel.Internals
             }
 
             if (previous != null)
-                DiscardWorker(slot, previous, exited ? "crashed" : "recycled");
+            {
+                if (exited)
+                    DiscardWorker(slot, previous, "crashed");
+                else if (DetachWorker(slot, previous))
+                    await RetireWorkerAsync(slot, previous).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             var startedAt = _clock.GetTimestamp();
             var outcome = "success";
@@ -575,17 +583,45 @@ namespace PDFtoImage.Parallel.Internals
 
         private void DiscardWorker(Slot slot, WorkerConnection worker, string reason)
         {
-            lock (_gate)
-            {
-                if (!ReferenceEquals(slot.Worker, worker))
-                    return;
-
-                slot.Worker = null;
-                PublishStateLocked();
-            }
+            if (!DetachWorker(slot, worker))
+                return;
 
             worker.Dispose();
             _telemetry.WorkerStopped(reason);
+        }
+
+        private bool DetachWorker(Slot slot, WorkerConnection worker)
+        {
+            lock (_gate)
+            {
+                if (!ReferenceEquals(slot.Worker, worker))
+                    return false;
+
+                slot.Worker = null;
+                PublishStateLocked();
+
+                return true;
+            }
+        }
+
+        private async Task RetireWorkerAsync(Slot slot, WorkerConnection worker)
+        {
+            try
+            {
+                await worker.RetireAsync(_shutdown.Token).ConfigureAwait(false);
+                _telemetry.WorkerStopped("recycled");
+            }
+            catch
+            {
+                // If the process wait fails, the slot must not be used to start a second worker.
+                if (!worker.HasExited)
+                {
+                    lock (_gate)
+                        slot.ExitUnconfirmed = true;
+                }
+
+                throw;
+            }
         }
 
         private void RetireIdleWorkers()
@@ -614,20 +650,28 @@ namespace PDFtoImage.Parallel.Internals
             }
 
             foreach (var (slot, worker) in expired)
+                _ = RetireSlotAsync(slot, worker);
+        }
+
+        private async Task RetireSlotAsync(Slot slot, WorkerConnection worker)
+        {
+            try
+            {
+                await RetireWorkerAsync(slot, worker).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                lock (_gate)
+                    _retirementErrors.Add(exception);
+            }
+            finally
             {
                 try
                 {
-                    worker.Dispose();
-                    _telemetry.WorkerStopped("recycled");
-                }
-                catch (Exception exception)
-                {
-                    lock (_gate)
-                        _retirementErrors.Add(exception);
+                    ReturnIdleSlot(slot);
                 }
                 finally
                 {
-                    ReturnIdleSlot(slot);
                     EndOperation();
                 }
             }
@@ -678,39 +722,25 @@ namespace PDFtoImage.Parallel.Internals
                 slot.Starting = false;
                 _leased--;
 
-                if (slot.Worker is { } worker && _maxJobsPerWorker is int maximum && slot.Jobs >= maximum)
+                if (slot.Worker is { } worker && (HasExpired(slot) || (_maxJobsPerWorker is int maximum && slot.Jobs >= maximum)))
                 {
                     retired = worker;
                     slot.Worker = null;
+                    _activeOperations++;
                 }
                 else if (slot.Worker?.LoadedDocument is { Released: true } document)
                 {
                     // Cancellation before the next load can leave a released PDF in the worker.
                     pendingUnload = document.Id;
                 }
-                else
+                else if (!slot.ExitUnconfirmed)
                     _available.Add(slot);
 
                 PumpLocked();
             }
 
             if (retired != null)
-            {
-                try
-                {
-                    retired.Retire();
-                    _telemetry.WorkerStopped("recycled");
-                }
-                catch (Exception exception)
-                {
-                    lock (_gate)
-                        _retirementErrors.Add(exception);
-                }
-                finally
-                {
-                    ReturnIdleSlot(slot);
-                }
-            }
+                _ = RetireSlotAsync(slot, retired);
             else if (pendingUnload is Guid id)
             {
                 await ReleaseDocumentFromIdleSlotAsync(slot, id).ConfigureAwait(false);
@@ -721,7 +751,9 @@ namespace PDFtoImage.Parallel.Internals
         {
             lock (_gate)
             {
-                _available.Add(slot);
+                if (!slot.ExitUnconfirmed)
+                    _available.Add(slot);
+
                 PumpLocked();
             }
         }

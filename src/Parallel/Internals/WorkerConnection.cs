@@ -465,11 +465,7 @@ namespace PDFtoImage.Parallel.Internals
                 ExceptionDispatchInfo.Throw(error);
         }
 
-        public virtual void Dispose() => DisposeCore(graceful: false);
-
-        internal void Retire() => DisposeCore(graceful: true);
-
-        private void DisposeCore(bool graceful)
+        public virtual void Dispose()
         {
             lock (_disposeGate)
             {
@@ -480,11 +476,6 @@ namespace PDFtoImage.Parallel.Internals
                 try
                 {
                     _stream.Dispose();
-
-                    // Closing the command pipe lets an idle worker leave its command loop.
-                    // Keep the macOS lifetime pipe open until it has had a chance to exit.
-                    if (graceful && _process != null && _process.TryWaitForExit(TimeSpan.FromSeconds(5), out _))
-                        Interlocked.Exchange(ref _process, null)?.Dispose();
                 }
                 finally
                 {
@@ -511,6 +502,63 @@ namespace PDFtoImage.Parallel.Internals
                     }
                 }
             }
+        }
+
+        internal virtual async Task RetireAsync(CancellationToken shutdownToken)
+        {
+            lock (_disposeGate)
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                    return;
+            }
+
+            var process = _process;
+            List<Exception>? cleanup = null;
+
+            try
+            {
+                // EOF lets the worker unload its PDF and exit. On macOS, keep the
+                // lifetime pipe open during the grace period so its watchdog does not kill it.
+                TryDispose(_stream, ref cleanup);
+
+                if (process != null)
+                {
+                    var exit = _exitTask ??= process.WaitForExitAsync(CancellationToken.None);
+
+                    try
+                    {
+                        await exit.WaitAsync(TimeSpan.FromSeconds(5), shutdownToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is TimeoutException ||
+                        (exception is OperationCanceledException && shutdownToken.IsCancellationRequested))
+                    {
+                        TryDispose(Interlocked.Exchange(ref _lifetime, null), ref cleanup);
+
+                        try
+                        {
+                            process.Kill();
+                        }
+                        catch (Exception failure)
+                        {
+                            (cleanup ??= []).Add(failure);
+                        }
+
+                        // Keep ownership even when Kill fails. Shutdown cancellation only skips the grace period.
+                        await exit.ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (Exception failure)
+            {
+                (cleanup ??= []).Add(failure);
+            }
+            finally
+            {
+                TryDispose(Interlocked.Exchange(ref _lifetime, null), ref cleanup);
+                TryDispose(Interlocked.Exchange(ref _process, null), ref cleanup);
+            }
+
+            ThrowIfFailed(null, cleanup);
         }
 
         internal static async Task ReadHelloAsync(Stream stream, CancellationToken cancellationToken)
