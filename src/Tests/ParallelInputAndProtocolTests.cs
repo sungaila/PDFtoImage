@@ -46,7 +46,8 @@ namespace PDFtoImage.Tests
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
                 ReadCalls++;
-                var count = await _inner.ReadAsync(buffer[..Math.Min(buffer.Length, 97)], cancellationToken);
+                // Simulate an input that does not observe cancellation itself.
+                var count = await _inner.ReadAsync(buffer[..Math.Min(buffer.Length, 97)], CancellationToken.None);
                 _afterRead?.Invoke();
                 return count;
             }
@@ -97,8 +98,7 @@ namespace PDFtoImage.Tests
             await Assert.ThrowsAsync<OperationCanceledException>(() => processor.ToImageAsync(input, leaveOpen: leaveOpen, cancellationToken: cancellation.Token));
             Assert.AreEqual(leaveOpen, input.CanRead);
             Assert.IsEmpty(processor.WorkerProcessIds);
-            if (cancelBeforeRead)
-                Assert.AreEqual(0, input.ReadCalls);
+            Assert.AreEqual(cancelBeforeRead ? 0 : 1, input.ReadCalls);
         }
 
         [TestMethod]
@@ -160,6 +160,238 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        [DataRow(ProcessorTransferMode.Ipc, false)]
+        [DataRow(ProcessorTransferMode.Ipc, true)]
+        [DataRow(ProcessorTransferMode.MemoryMappedFile, false)]
+        [DataRow(ProcessorTransferMode.MemoryMappedFile, true)]
+        public async Task CancellingMetadataDuringInputPreparationCleansUpBeforeWorkerStart(ProcessorTransferMode mode, bool seekable)
+        {
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+
+            try
+            {
+                await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1, TransferMode = mode, TempDirectory = directory.FullName });
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext!.CancellationToken);
+                using var pdf = new ChunkedInputStream(seekable, cancellation.Cancel);
+
+                await Assert.ThrowsAsync<OperationCanceledException>(() => processor.GetPageSizesAsync(pdf, cancellationToken: cancellation.Token));
+                Assert.IsFalse(pdf.CanRead);
+                Assert.AreEqual(1, pdf.ReadCalls);
+                Assert.IsEmpty(processor.WorkerProcessIds);
+                Assert.IsEmpty(directory.GetFileSystemInfos());
+            }
+            finally
+            {
+                directory.Delete();
+            }
+        }
+
+        private sealed class ReplyWorker(Stream stream) : WorkerConnection(stream);
+
+        private static ReplyWorker WithResponse(byte[] response)
+        {
+            using var frame = new MemoryStream();
+
+            WorkerProtocol.WriteMessage(frame, response);
+
+            return new ReplyWorker(new ReplayStream(frame.ToArray(), Stream.Null));
+        }
+
+        [TestMethod]
+        [DataRow(ProcessorTransferMode.Ipc)]
+        [DataRow(ProcessorTransferMode.MemoryMappedFile)]
+        public async Task InvalidBitmapResponsesInvalidateTheConnection(ProcessorTransferMode mode)
+        {
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+            var errorFrame = WorkerProtocol.CreateErrorResponse(new InvalidDataException("Invalid document."), ParallelConversionError.InvalidDocument);
+
+            try
+            {
+                foreach (var response in new byte[][]
+                {
+                    [byte.MaxValue], [(byte)WorkerResponse.Error], errorFrame[..^1], [.. errorFrame, 0], [(byte)WorkerResponse.Success]
+                })
+                {
+                    using var worker = WithResponse(response);
+                    var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                        worker.RenderPageAsync(0, default, mode, directory.FullName, TestContext!.CancellationToken));
+
+                    Assert.AreEqual(ParallelConversionError.CommunicationFailed, error.Error);
+                    Assert.IsNotNull(error.InnerException);
+                    Assert.IsFalse(worker.IsReusable);
+                    Assert.IsEmpty(directory.GetFileSystemInfos());
+                }
+
+                using var healthy = WithResponse(errorFrame);
+                var remote = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                    healthy.RenderPageAsync(0, default, mode, directory.FullName, TestContext!.CancellationToken));
+
+                Assert.AreEqual(ParallelConversionError.InvalidDocument, remote.Error);
+                Assert.AreEqual(typeof(InvalidDataException).FullName, remote.RemoteExceptionType);
+                Assert.IsTrue(healthy.IsReusable);
+                Assert.IsEmpty(directory.GetFileSystemInfos());
+            }
+            finally
+            {
+                directory.Delete();
+            }
+        }
+
+        [TestMethod]
+        [DataRow(1, 0)]
+        [DataRow(1, 2)]
+        [DataRow(int.MaxValue, int.MaxValue)]
+        public async Task PageSizeListRequiresMatchingCountAndCompletePairs(int expected, int received)
+        {
+            var payload = WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write((byte)WorkerResponse.Success);
+                writer.Write(received);
+                for (var index = 0; index < Math.Min(2, received); index++)
+                {
+                    writer.Write(10f);
+                    writer.Write(20f);
+                }
+            });
+            using var worker = WithResponse(payload);
+            var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                worker.GetPageSizesAsync(expected, TestContext!.CancellationToken));
+
+            Assert.AreEqual(ParallelConversionError.CommunicationFailed, error.Error);
+            Assert.IsInstanceOfType<InvalidDataException>(error.InnerException);
+            Assert.IsFalse(worker.IsReusable);
+        }
+
+        [TestMethod]
+        public async Task WorkerDistinguishesTruncatedLoadFromFileAccessAndChecksReopenedFileLength()
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "..", "Assets", "SocialPreview.pdf");
+            using var commands = new MemoryStream();
+            using var responses = new MemoryStream();
+
+            WorkerProtocol.WriteMessage(commands, [(byte)WorkerCommand.LoadDocument]);
+            foreach (var fileName in new[] { Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), path })
+            {
+                WorkerProtocol.WriteMessage(commands, WorkerProtocol.CreateMessage(writer =>
+                {
+                    writer.Write((byte)WorkerCommand.LoadDocumentFile);
+                    WorkerProtocol.WriteNullableString(writer, null);
+                    writer.Write(Guid.NewGuid().ToByteArray());
+                    new ConversionLimits(Pdf.Length - 1, null, null, null).Write(writer);
+                    writer.Write(fileName);
+                }));
+            }
+
+            using var stream = new ReplayStream(commands.ToArray(), responses);
+            var token = TestContext!.CancellationToken;
+
+            Assert.AreEqual(0, WorkerHost.Run(stream));
+            responses.Position = 0;
+            await WorkerConnection.ReadHelloAsync(responses, token);
+            foreach (var expected in new[]
+            {
+                ParallelConversionError.CommunicationFailed, ParallelConversionError.DocumentAccessFailed, ParallelConversionError.ResourceLimitExceeded
+            })
+            {
+                using var reader = WorkerProtocol.CreateReader((await WorkerProtocol.ReadMessageAsync(responses, token))!);
+                var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.ThrowIfError(reader));
+
+                Assert.AreEqual(expected, error.Error);
+            }
+            Assert.AreEqual(responses.Length, responses.Position);
+        }
+
+        [TestMethod]
+        public void FutureErrorCodesPreserveRemoteDiagnostics()
+        {
+            var frame = WorkerProtocol.CreateErrorResponse(new IOException("Future error."), (ParallelConversionError)int.MaxValue);
+            using var reader = WorkerProtocol.CreateReader(frame);
+            var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.ThrowIfError(reader));
+
+            Assert.AreEqual(ParallelConversionError.Unknown, error.Error);
+            Assert.AreEqual(typeof(IOException).FullName, error.RemoteExceptionType);
+            Assert.Contains("Future error.", error.Message);
+        }
+
+        [TestMethod]
+        [DataRow(1073741825, 1)]
+        [DataRow(1, 1073741825)]
+        public async Task WrappedStrideAndPixelBufferLengthsAreRejectedBeforeAllocation(int width, int height)
+        {
+            // Both products would wrap to four bytes in unchecked 32-bit arithmetic.
+            var payload = WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write((byte)WorkerResponse.Success);
+                writer.Write(width);
+                writer.Write(height);
+                writer.Write((int)SKColorType.Bgra8888);
+                writer.Write((int)SKAlphaType.Premul);
+                writer.Write(4);
+                writer.Write(4);
+                writer.Write(0);
+            });
+            using var worker = WithResponse(payload);
+            var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                worker.RenderPageAsync(0, default, ProcessorTransferMode.Ipc, Path.GetTempPath(), TestContext!.CancellationToken));
+
+            Assert.AreEqual(ParallelConversionError.CommunicationFailed, error.Error);
+            Assert.IsInstanceOfType<InvalidDataException>(error.InnerException);
+            Assert.IsFalse(worker.IsReusable);
+        }
+
+        [TestMethod]
+        public void EncodedIpcLimitIncludesHeaderAndDoesNotApplyToFiles()
+        {
+            const int headerSize = sizeof(byte) + 2 * sizeof(long);
+            const long maximum = WorkerProtocol.MaximumMessageLength - headerSize;
+            var header = WorkerProtocol.CreateEncodedImageHeader(123, maximum, ipc: true);
+            using var reader = WorkerProtocol.CreateReader(header);
+
+            Assert.AreEqual(headerSize, header.Length);
+            WorkerProtocol.ThrowIfError(reader);
+            Assert.AreEqual(123L, reader.ReadInt64());
+            Assert.AreEqual(maximum, reader.ReadInt64());
+
+            foreach (var length in new[] { maximum + 1, long.MaxValue })
+            {
+                var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: true));
+
+                Assert.AreEqual(ParallelConversionError.ResourceLimitExceeded, error.Error);
+                Assert.AreEqual(headerSize, WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: false).Length);
+            }
+
+            foreach (var length in new[] { 0, -1 })
+            {
+                var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: false));
+
+                Assert.AreEqual(ParallelConversionError.EncodingFailed, error.Error);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(ProcessorTransferMode.Ipc)]
+        [DataRow(ProcessorTransferMode.MemoryMappedFile)]
+        public async Task MissingEncodedBytesInvalidateTheConnectionAndCleanUp(ProcessorTransferMode mode)
+        {
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+
+            try
+            {
+                using var worker = WithResponse(WorkerProtocol.CreateEncodedImageHeader(1, 123, ipc: false));
+                var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                    worker.EncodePageAsync(0, default, ImageEncodingFormat.Png, 100, mode, directory.FullName, TestContext!.CancellationToken));
+
+                Assert.AreEqual(ParallelConversionError.CommunicationFailed, error.Error);
+                Assert.IsFalse(worker.IsReusable);
+                Assert.IsEmpty(directory.GetFileSystemInfos());
+            }
+            finally
+            {
+                directory.Delete();
+            }
+        }
+
+        [TestMethod]
         public void RenderOptionsRoundTripUsesSourceGeneratedJson()
         {
             var expected = new RenderOptions(
@@ -187,16 +419,129 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        public async Task RawBitmapLimitIsCheckedBeforeReadingAnyPixelBytes()
+        {
+            using var frame = new MemoryStream(WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write(1 + 6 * sizeof(int) + 16);
+                writer.Write((byte)WorkerResponse.Success);
+                writer.Write(2);
+                writer.Write(2);
+                writer.Write((int)SKColorType.Bgra8888);
+                writer.Write((int)SKAlphaType.Premul);
+                writer.Write(8);
+                writer.Write(16);
+            }));
+
+            var failure = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
+                WorkerProtocol.ReadIpcBitmapAsync(frame, new ConversionLimits(null, null, 3, 16), TestContext!.CancellationToken));
+            Assert.AreEqual(ParallelConversionError.ResourceLimitExceeded, failure.Error);
+            Assert.AreEqual(frame.Length, frame.Position);
+        }
+
+        private sealed class InterruptedResponse : MemoryStream
+        {
+            private int _frames;
+            private int _writes;
+            internal long FailurePosition { get; private set; }
+
+            public override void Flush() => _frames++;
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                // Allow Hello, document load and the length prefix of the image response.
+                if (_frames == 2 && ++_writes == 2)
+                {
+                    base.Write(buffer[..1]);
+                    FailurePosition = Position;
+                    throw new IOException("Image transfer interrupted.");
+                }
+
+                base.Write(buffer);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void PartialImageResponseTerminatesWorkerWithoutAppendingAnErrorFrame(bool encode)
+        {
+            using var requests = new MemoryStream();
+            using var responses = new InterruptedResponse();
+
+            WorkerProtocol.WriteMessage(requests, WorkerProtocol.CreateLoadDocumentHeader(null, Pdf.Length, Guid.NewGuid()), Pdf);
+            WorkerProtocol.WriteMessage(requests, WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write((byte)(encode ? WorkerCommand.EncodePage : WorkerCommand.RenderPage));
+                writer.Write(0);
+                WorkerProtocol.WriteNullableString(writer, null);
+                if (encode)
+                {
+                    writer.Write((int)ImageEncodingFormat.Png);
+                    writer.Write(100);
+                }
+                WorkerProtocol.WriteRenderOptions(writer, new RenderOptions(Dpi: 40));
+            }));
+
+            using var stream = new ReplayStream(requests.ToArray(), responses);
+
+            Assert.AreEqual(1, WorkerHost.Run(stream));
+            Assert.IsGreaterThan(0L, responses.FailurePosition);
+            Assert.AreEqual(responses.FailurePosition, responses.Length);
+        }
+
+        [TestMethod]
+        public async Task EncodedFileWriteFailureLeavesNextResponseReadable()
+        {
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+            try
+            {
+                using var requests = new MemoryStream();
+                WorkerProtocol.WriteMessage(requests, WorkerProtocol.CreateLoadDocumentHeader(null, Pdf.Length, Guid.NewGuid()), Pdf);
+                foreach (var target in new string?[] { directory.FullName, null })
+                {
+                    WorkerProtocol.WriteMessage(requests, WorkerProtocol.CreateMessage(writer =>
+                    {
+                        writer.Write((byte)WorkerCommand.EncodePage);
+                        writer.Write(0);
+                        WorkerProtocol.WriteNullableString(writer, target);
+                        writer.Write((int)ImageEncodingFormat.Png);
+                        writer.Write(100);
+                        WorkerProtocol.WriteRenderOptions(writer, new RenderOptions(Dpi: 40));
+                    }));
+                }
+
+                using var responses = new MemoryStream();
+                using var replay = new ReplayStream(requests.ToArray(), responses);
+                Assert.AreEqual(0, WorkerHost.Run(replay));
+                responses.Position = 0;
+                var cancellationToken = TestContext!.CancellationToken;
+                await WorkerConnection.ReadHelloAsync(responses, cancellationToken);
+                using (var loaded = WorkerProtocol.CreateReader((await WorkerProtocol.ReadMessageAsync(responses, cancellationToken))!))
+                    WorkerProtocol.ThrowIfError(loaded);
+                using (var failed = WorkerProtocol.CreateReader((await WorkerProtocol.ReadMessageAsync(responses, cancellationToken))!))
+                    Assert.AreEqual(ParallelConversionError.TemporaryStorageFailed,
+                        Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.ThrowIfError(failed)).Error);
+                using var success = WorkerProtocol.CreateReader((await WorkerProtocol.ReadMessageAsync(responses, cancellationToken))!);
+                WorkerProtocol.ThrowIfError(success);
+                Assert.IsGreaterThan(0L, success.ReadInt64());
+                var length = success.ReadInt64();
+                Assert.AreEqual(length, success.BaseStream.Length - success.BaseStream.Position);
+                using var image = SKBitmap.Decode(success.ReadBytes((int)length));
+                Assert.IsNotNull(image);
+                Assert.AreEqual(responses.Length, responses.Position);
+            }
+            finally
+            {
+                directory.Delete();
+            }
+        }
+
+        [TestMethod]
         public async Task RenderRequestRejectsTrailingBytesAndKeepsNextFrameSynchronized()
         {
             using var requests = new MemoryStream();
-            var load = WorkerProtocol.CreateMessage(writer =>
-            {
-                writer.Write((byte)WorkerCommand.LoadDocument);
-                WorkerProtocol.WriteNullableString(writer, null);
-                writer.Write(Pdf.Length);
-                writer.Write(Guid.NewGuid().ToByteArray());
-            });
+            var load = WorkerProtocol.CreateLoadDocumentHeader(null, Pdf.Length, Guid.NewGuid());
             await WorkerProtocol.WriteMessageAsync(requests, load, Pdf, TestContext!.CancellationToken);
             foreach (var trailingData in new[] { true, false })
             {
@@ -216,7 +561,7 @@ namespace PDFtoImage.Tests
             using var stream = new ReplayStream(requests.ToArray(), responses);
             Assert.AreEqual(0, WorkerHost.Run(stream));
             responses.Position = 0;
-            await WorkerConnection.ReadHelloAsync(responses, TestContext.CancellationToken, CancellationToken.None);
+            await WorkerConnection.ReadHelloAsync(responses, TestContext.CancellationToken);
             var loaded = await WorkerProtocol.ReadMessageAsync(responses, TestContext.CancellationToken);
             using (var reader = WorkerProtocol.CreateReader(loaded!))
                 WorkerProtocol.ThrowIfError(reader);
@@ -226,8 +571,7 @@ namespace PDFtoImage.Tests
                 var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.ThrowIfError(reader));
                 Assert.AreEqual(typeof(InvalidDataException).FullName, error.RemoteExceptionType);
             }
-            var rendered = await WorkerProtocol.ReadMessageAsync(responses, TestContext.CancellationToken);
-            using var bitmap = WorkerProtocol.ReadBitmap(rendered!, 1);
+            using var bitmap = await WorkerProtocol.ReadIpcBitmapAsync(responses, default, TestContext.CancellationToken);
             using var expected = Conversion.ToImage(Pdf, options: new RenderOptions(Dpi: 40));
             AssertBitmapsEqual(expected, bitmap);
             Assert.AreEqual(responses.Length, responses.Position);

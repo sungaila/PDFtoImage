@@ -70,9 +70,11 @@ namespace PDFtoImage.Parallel.Internals
                 }
 
                 var process = SafeProcessHandle.Start(start);
+
                 childLifetime?.Dispose();
                 childLifetime = null;
                 lifetime = parentLifetime;
+
                 return process;
             }
             catch

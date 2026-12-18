@@ -95,6 +95,7 @@ namespace PDFtoImage.Tests
                     cancellationToken: TestContext!.CancellationToken));
 
             Assert.AreEqual(typeof(PdfInvalidFormatException).FullName, exception.RemoteExceptionType);
+            Assert.AreEqual(ParallelConversionError.InvalidDocument, exception.Error);
         }
 
         [TestMethod]

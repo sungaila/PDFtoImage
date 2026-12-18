@@ -17,15 +17,21 @@ namespace PDFtoImage.Parallel.Internals
                 try
                 {
                     using var stream = new FileStream(lifetime, FileAccess.Read, bufferSize: 1, isAsync: false);
+
                     ready.TrySetResult();
 
                     // The pipe carries no data. EOF, an error, or unexpected data all
                     // mean that the parent no longer owns this worker.
                     Span<byte> buffer = stackalloc byte[1];
+
                     stream.Read(buffer);
                 }
-                catch (IOException) { }
-                catch (ObjectDisposedException) { }
+                catch (IOException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
                 finally
                 {
                     ready.TrySetResult();
@@ -34,6 +40,7 @@ namespace PDFtoImage.Parallel.Internals
                 try
                 {
                     using var process = SafeProcessHandle.Open(Environment.ProcessId);
+
                     process.Kill();
                 }
                 catch

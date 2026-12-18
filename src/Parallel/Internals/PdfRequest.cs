@@ -20,13 +20,16 @@ namespace PDFtoImage.Parallel.Internals
 
         private bool _disposed;
 
-        internal PdfRequest(byte[] bytes, string? password)
+        private int _loaded;
+
+        internal PdfRequest(byte[] bytes, string? password, ConversionLimits limits = default)
         {
             Bytes = bytes;
             Password = password;
+            Limits = limits;
         }
 
-        internal PdfRequest(string filePath, FileStream lifetime, string? password, Action<PdfRequest>? onDispose = null, bool deleteOnClose = false, bool deleteFile = true)
+        internal PdfRequest(string filePath, FileStream lifetime, string? password, Action<PdfRequest>? onDispose = null, bool deleteOnClose = false, bool deleteFile = true, ConversionLimits limits = default)
         {
             FilePath = filePath;
             Password = password;
@@ -34,6 +37,7 @@ namespace PDFtoImage.Parallel.Internals
             _onDispose = onDispose;
             _deleteOnClose = deleteOnClose;
             _deleteFile = deleteFile;
+            Limits = limits;
         }
 
         internal Guid Id { get; } = Guid.NewGuid();
@@ -45,6 +49,12 @@ namespace PDFtoImage.Parallel.Internals
         internal bool IsTemporaryFile => _deleteFile;
 
         internal string? Password { get; }
+
+        internal ConversionLimits Limits { get; }
+
+        internal bool HasLoadedDocument => Volatile.Read(ref _loaded) != 0;
+
+        internal void MarkLoaded() => Volatile.Write(ref _loaded, 1);
 
         public void Dispose()
         {

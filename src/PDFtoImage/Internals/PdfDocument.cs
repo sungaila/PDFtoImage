@@ -22,25 +22,28 @@ namespace PDFtoImage.Internals
         /// <param name="stream">Stream for the PDF document.</param>
         /// <param name="password">Password for the PDF document.</param>
         /// <param name="disposeStream">Decides if <paramref name="stream"/> will closed on dispose as well.</param>
-        public static PdfDocument Load(Stream stream, string? password, bool disposeStream)
-        {
-            return stream != null
-                ? new PdfDocument(stream, password, disposeStream)
+        public static PdfDocument Load(Stream stream, string? password, bool disposeStream) =>
+            Load(stream, password, disposeStream, validatePageCount: null);
+
+        internal static PdfDocument Load(Stream stream, string? password, bool disposeStream, Action<int>? validatePageCount) =>
+            stream != null
+                ? new PdfDocument(stream, password, disposeStream, validatePageCount)
                 : throw new ArgumentNullException(nameof(stream));
-        }
 
         /// <summary>
         /// Size of each page in the PDF document. Each page is measured on first access and then cached.
         /// </summary>
         public IReadOnlyList<SizeF> PageSizes { get; private set; }
 
-        private PdfDocument(Stream stream, string? password, bool disposeStream)
+        private PdfDocument(Stream stream, string? password, bool disposeStream, Action<int>? validatePageCount)
         {
             _file = new PdfFile(stream, password, disposeStream);
 
             try
             {
-                PageSizes = new PdfPageSizes(_file, _file.GetPageCount());
+                var pageCount = _file.GetPageCount();
+                validatePageCount?.Invoke(pageCount);
+                PageSizes = new PdfPageSizes(_file, pageCount);
             }
             catch
             {

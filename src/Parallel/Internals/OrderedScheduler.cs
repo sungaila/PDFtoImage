@@ -61,7 +61,10 @@ namespace PDFtoImage.Parallel.Internals
                             if (await task.ConfigureAwait(false) is IDisposable disposable)
                                 disposable.Dispose();
                         }
-                        catch { /* Observe failures during cancellation/early enumeration exit. */ }
+                        catch
+                        {
+                            /* Observe failures during cancellation/early enumeration exit. */
+                        }
                     }
                 }
             }

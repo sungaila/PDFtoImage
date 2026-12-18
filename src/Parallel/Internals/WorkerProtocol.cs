@@ -19,7 +19,13 @@ namespace PDFtoImage.Parallel.Internals
 
         UnloadDocument = 3,
 
-        LoadDocumentFile = 4
+        LoadDocumentFile = 4,
+
+        GetPageSize = 5,
+
+        GetPageSizes = 6,
+
+        EncodePage = 7
     }
 
     internal enum WorkerResponse : byte
@@ -33,17 +39,20 @@ namespace PDFtoImage.Parallel.Internals
 
     internal static class WorkerProtocol
     {
-        internal const int Version = 2;
+        internal const int Version = 3;
 
-        private const int MaximumMessageLength = 1024 * 1024 * 1024;
+        internal const int MaximumMessageLength = 1024 * 1024 * 1024;
+        private const int BitmapMetadataSize = 6 * sizeof(int);
+        private const int MaximumErrorLength = 1024 * 1024;
 
-        internal static byte[] CreateLoadDocumentHeader(string? password, int pdfLength, Guid requestId) =>
+        internal static byte[] CreateLoadDocumentHeader(string? password, int pdfLength, Guid requestId, ConversionLimits limits = default) =>
             CreateMessage(writer =>
             {
                 writer.Write((byte)WorkerCommand.LoadDocument);
                 WriteNullableString(writer, password);
                 writer.Write(pdfLength);
                 writer.Write(requestId.ToByteArray());
+                limits.Write(writer);
             });
 
         internal static int GetMaximumPdfLength(string? password)
@@ -59,6 +68,7 @@ namespace PDFtoImage.Parallel.Internals
         internal static byte[] CreateMessage(Action<BinaryWriter> write)
         {
             using var stream = new MemoryStream();
+
             using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
             {
                 write(writer);
@@ -127,26 +137,107 @@ namespace PDFtoImage.Parallel.Internals
             return message;
         }
 
-        internal static async Task<byte[]?> ReadMessageAsync(Stream stream, CancellationToken cancellationToken)
+        internal static async Task<byte[]?> ReadMessageAsync(Stream stream, CancellationToken cancellationToken, int maximumLength = MaximumMessageLength)
         {
-            var header = new byte[sizeof(int)];
-            var firstRead = await stream.ReadAsync(header, cancellationToken).ConfigureAwait(false);
+            var length = await ReadMessageLengthAsync(stream, cancellationToken).ConfigureAwait(false);
 
-            if (firstRead == 0)
+            if (length == 0)
                 return null;
+            if (length > maximumLength)
+                throw new InvalidDataException("The IPC message is too large for this response.");
 
-            await ReadExactlyAsync(stream, header, firstRead, header.Length - firstRead, cancellationToken).ConfigureAwait(false);
+            var message = new byte[length];
 
-            var messageLength = BitConverter.ToInt32(header, 0);
-
-            if (messageLength <= 0 || messageLength > MaximumMessageLength)
-                throw new InvalidDataException("The IPC message has an invalid length.");
-
-            var message = new byte[messageLength];
-
-            await ReadExactlyAsync(stream, message, 0, message.Length, cancellationToken).ConfigureAwait(false);
+            await ReadExactlyAsync(stream, message, 0, length, cancellationToken).ConfigureAwait(false);
 
             return message;
+        }
+
+        private static async Task<int> ReadMessageLengthAsync(Stream stream, CancellationToken cancellationToken)
+        {
+            var header = new byte[sizeof(int)];
+            var read = await stream.ReadAsync(header, cancellationToken).ConfigureAwait(false);
+
+            if (read == 0)
+                return 0;
+
+            await ReadExactlyAsync(stream, header, read, header.Length - read, cancellationToken).ConfigureAwait(false);
+
+            var length = BitConverter.ToInt32(header, 0);
+
+            if (length <= 0 || length > MaximumMessageLength)
+                throw new InvalidDataException("The IPC message has an invalid length.");
+
+            return length;
+        }
+
+        internal static async Task<SKBitmap> ReadIpcBitmapAsync(Stream stream, ConversionLimits limits, CancellationToken cancellationToken)
+        {
+            var length = await ReadMessageLengthAsync(stream, cancellationToken).ConfigureAwait(false);
+
+            if (length == 0)
+                throw new EndOfStreamException("The worker closed its IPC pipe unexpectedly.");
+
+            var status = new byte[1];
+
+            await ReadExactlyAsync(stream, status, 0, 1, cancellationToken).ConfigureAwait(false);
+            if (status[0] == (byte)WorkerResponse.Error)
+            {
+                if (length > MaximumErrorLength)
+                    throw new InvalidDataException("The worker error response is too large.");
+
+                var error = new byte[length];
+
+                error[0] = status[0];
+                await ReadExactlyAsync(stream, error, 1, length - 1, cancellationToken).ConfigureAwait(false);
+
+                using var reader = CreateReader(error);
+
+                ThrowIfError(reader);
+            }
+
+            if (status[0] != (byte)WorkerResponse.Success || length <= 1 + BitmapMetadataSize)
+                throw new InvalidDataException("The worker returned an invalid bitmap response.");
+
+            var metadata = new byte[BitmapMetadataSize];
+
+            await ReadExactlyAsync(stream, metadata, 0, metadata.Length, cancellationToken).ConfigureAwait(false);
+
+            using var metadataReader = CreateReader(metadata);
+
+            var (width, height, rowBytes, byteCount) = ReadBitmapMetadata(metadataReader, length - 1 - BitmapMetadataSize, limits);
+
+            var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            byte[]? buffer = null;
+
+            try
+            {
+                ValidateBitmapAllocation(bitmap, rowBytes, byteCount);
+
+                var pixels = bitmap.GetPixels();
+
+                buffer = ArrayPool<byte>.Shared.Rent(Math.Min(byteCount, 64 * 1024));
+                for (var offset = 0; offset < byteCount;)
+                {
+                    var count = Math.Min(buffer.Length, byteCount - offset);
+
+                    await ReadExactlyAsync(stream, buffer, 0, count, cancellationToken).ConfigureAwait(false);
+                    Marshal.Copy(buffer, 0, IntPtr.Add(pixels, offset), count);
+                    offset += count;
+                }
+
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
+            finally
+            {
+                if (buffer != null)
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
         }
 
         internal static BinaryReader CreateReader(byte[] message)
@@ -182,17 +273,36 @@ namespace PDFtoImage.Parallel.Internals
             }
         }
 
+        internal static byte[] CreateEncodedImageHeader(long pixels, long length, bool ipc)
+        {
+            if (length <= 0)
+                throw ParallelConversionException.FromError(ParallelConversionError.EncodingFailed, "The image encoder returned no data.");
+
+            var header = CreateMessage(writer =>
+            {
+                writer.Write((byte)WorkerResponse.Success);
+                writer.Write(pixels);
+                writer.Write(length);
+            });
+
+            if (ipc && length > MaximumMessageLength - header.Length)
+                throw ConversionLimits.Exceeded("encoded bytes in an IPC response", MaximumMessageLength - header.Length);
+
+            return header;
+        }
+
         internal static void ValidateIpcBitmapLength(int byteCount)
         {
-            const int bitmapMetadataLength = 1 + 6 * sizeof(int);
-            if (byteCount <= 0 || (long)bitmapMetadataLength + byteCount > MaximumMessageLength)
-                throw new InvalidDataException("The rendered bitmap exceeds the IPC message limit.");
+            if (byteCount <= 0 || 1L + BitmapMetadataSize + byteCount > MaximumMessageLength)
+                throw ConversionLimits.Exceeded("bitmap bytes in an IPC response", MaximumMessageLength - 1 - BitmapMetadataSize);
         }
 
         internal static void WriteBitmapResponse(Stream stream, IntPtr pixels, int width, int height, int rowBytes)
         {
             var byteCount = checked(rowBytes * height);
+
             ValidateIpcBitmapLength(byteCount);
+
             var metadata = CreateBitmapMetadata(width, height, rowBytes, byteCount);
 
             stream.Write(BitConverter.GetBytes(metadata.Length + byteCount));
@@ -205,6 +315,7 @@ namespace PDFtoImage.Parallel.Internals
                 for (var offset = 0; offset < byteCount;)
                 {
                     var count = Math.Min(buffer.Length, byteCount - offset);
+
                     Marshal.Copy(IntPtr.Add(pixels, offset), buffer, 0, count);
                     stream.Write(buffer, 0, count);
                     offset += count;
@@ -218,103 +329,29 @@ namespace PDFtoImage.Parallel.Internals
             }
         }
 
-        internal static async Task WriteBitmapResponseAsync(Stream stream, SKBitmap bitmap, CancellationToken cancellationToken)
-        {
-            var metadata = CreateMessage(writer =>
-            {
-                writer.Write((byte)WorkerResponse.Success);
-                writer.Write(bitmap.Width);
-                writer.Write(bitmap.Height);
-                writer.Write((int)bitmap.ColorType);
-                writer.Write((int)bitmap.AlphaType);
-                writer.Write(bitmap.RowBytes);
-                writer.Write(bitmap.ByteCount);
-            });
-
-            if ((long)metadata.Length + bitmap.ByteCount > MaximumMessageLength)
-                throw new InvalidDataException("The rendered bitmap exceeds the IPC message limit.");
-
-            await stream.WriteAsync(BitConverter.GetBytes(metadata.Length + bitmap.ByteCount), cancellationToken).ConfigureAwait(false);
-            await stream.WriteAsync(metadata, cancellationToken).ConfigureAwait(false);
-
-            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-
-            try
-            {
-                for (var offset = 0; offset < bitmap.ByteCount;)
-                {
-                    var count = Math.Min(buffer.Length, bitmap.ByteCount - offset);
-                    Marshal.Copy(IntPtr.Add(bitmap.GetPixels(), offset), buffer, 0, count);
-                    await stream.WriteAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
-                    offset += count;
-                }
-
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-            }
-        }
-
-        internal static unsafe void WriteMappedBitmapResponse(Stream stream, SKBitmap bitmap, string path)
-        {
-            if (bitmap.ByteCount <= 0)
-                throw new InvalidDataException("The rendered bitmap has no pixels.");
-
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, 4096, FileOptions.SequentialScan))
-            {
-                file.SetLength(bitmap.ByteCount);
-                using var mapping = MemoryMappedFile.CreateFromFile(file, null, bitmap.ByteCount, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
-                using var view = mapping.CreateViewAccessor(0, bitmap.ByteCount, MemoryMappedFileAccess.Write);
-                byte* pointer = null;
-                try
-                {
-                    view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-                    Buffer.MemoryCopy(bitmap.GetPixels().ToPointer(), pointer + view.PointerOffset, bitmap.ByteCount, bitmap.ByteCount);
-                }
-                finally
-                {
-                    if (pointer != null)
-                        view.SafeMemoryMappedViewHandle.ReleasePointer();
-                }
-            }
-
-            WriteMessage(stream, CreateBitmapMetadata(bitmap));
-        }
-
         internal static void WriteMappedBitmapMetadataResponse(Stream stream, int width, int height, int rowBytes, int byteCount) =>
             WriteMessage(stream, CreateBitmapMetadata(width, height, rowBytes, byteCount));
 
-        internal static unsafe SKBitmap ReadMappedBitmap(byte[] payload, int offset, FileStream file)
+        internal static unsafe SKBitmap ReadMappedBitmap(byte[] payload, int offset, FileStream file, ConversionLimits limits = default)
         {
-            const int metadataSize = 6 * sizeof(int);
-            if (offset < 0 || payload.Length - offset != metadataSize)
+            if (offset < 0 || payload.Length - offset != BitmapMetadataSize)
                 throw new InvalidDataException("A worker returned incomplete mapped bitmap metadata.");
 
             using var reader = CreateReader(payload);
+
             reader.BaseStream.Position = offset;
-            var width = reader.ReadInt32();
-            var height = reader.ReadInt32();
-            var colorType = (SKColorType)reader.ReadInt32();
-            var alphaType = (SKAlphaType)reader.ReadInt32();
-            var rowBytes = reader.ReadInt32();
-            var byteCount = reader.ReadInt32();
+            var (width, height, rowBytes, byteCount) = ReadBitmapMetadata(reader, file.Length, limits);
 
-            if (width <= 0 || height <= 0 || colorType != SKColorType.Bgra8888 || alphaType != SKAlphaType.Premul ||
-                (long)width * 4 != rowBytes || (long)rowBytes * height != byteCount || byteCount <= 0 ||
-                file.Length != byteCount)
-                throw new InvalidDataException("A worker returned invalid mapped bitmap metadata.");
+            var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
 
-            var bitmap = new SKBitmap(width, height, colorType, alphaType);
             try
             {
-                if (bitmap.RowBytes != rowBytes || bitmap.ByteCount != byteCount)
-                    throw new InvalidDataException("A worker returned incompatible bitmap metadata.");
+                ValidateBitmapAllocation(bitmap, rowBytes, byteCount);
 
                 using var mapping = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
                 using var view = mapping.CreateViewAccessor(0, byteCount, MemoryMappedFileAccess.Read);
                 byte* pointer = null;
+
                 try
                 {
                     view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
@@ -346,27 +383,9 @@ namespace PDFtoImage.Parallel.Internals
             writer.Write(byteCount);
         });
 
-        private static byte[] CreateBitmapMetadata(SKBitmap bitmap) => CreateMessage(writer =>
+        private static (int Width, int Height, int RowBytes, int ByteCount) ReadBitmapMetadata(
+            BinaryReader reader, long length, ConversionLimits limits)
         {
-            writer.Write((byte)WorkerResponse.Success);
-            writer.Write(bitmap.Width);
-            writer.Write(bitmap.Height);
-            writer.Write((int)bitmap.ColorType);
-            writer.Write((int)bitmap.AlphaType);
-            writer.Write(bitmap.RowBytes);
-            writer.Write(bitmap.ByteCount);
-        });
-
-        internal static SKBitmap ReadBitmap(byte[] payload, int offset = 0)
-        {
-            const int metadataSize = 6 * sizeof(int);
-
-            if (offset < 0 || offset > payload.Length - metadataSize)
-                throw new InvalidDataException("A worker returned incomplete bitmap metadata.");
-
-            using var reader = CreateReader(payload);
-            reader.BaseStream.Position = offset;
-
             var width = reader.ReadInt32();
             var height = reader.ReadInt32();
             var colorType = (SKColorType)reader.ReadInt32();
@@ -374,39 +393,36 @@ namespace PDFtoImage.Parallel.Internals
             var rowBytes = reader.ReadInt32();
             var byteCount = reader.ReadInt32();
 
-            // Validate using wide arithmetic BEFORE allocating native memory.
             if (width <= 0 || height <= 0 || colorType != SKColorType.Bgra8888 || alphaType != SKAlphaType.Premul ||
-                (long)width * 4 != rowBytes || (long)rowBytes * height != byteCount ||
-                byteCount != payload.Length - offset - metadataSize)
-                throw new InvalidDataException("A worker returned invalid bitmap metadata.");
+                (long)width * 4 != rowBytes || (long)rowBytes * height != byteCount || byteCount <= 0 || byteCount != length)
+                throw new InvalidDataException("The worker returned invalid bitmap metadata.");
 
-            var bitmap = new SKBitmap(width, height, colorType, alphaType);
+            limits.CheckBitmap(width, height, rowBytes);
 
-            try
-            {
-                if (bitmap.RowBytes != rowBytes || bitmap.ByteCount != byteCount)
-                    throw new InvalidDataException("A worker returned incompatible bitmap metadata.");
-
-                Marshal.Copy(payload, offset + metadataSize, bitmap.GetPixels(), byteCount);
-                return bitmap;
-            }
-            catch
-            {
-                bitmap.Dispose();
-                throw;
-            }
+            return (width, height, rowBytes, byteCount);
         }
 
-        internal static byte[] CreateErrorResponse(Exception exception)
+        private static void ValidateBitmapAllocation(SKBitmap bitmap, int rowBytes, int byteCount)
         {
+            if (bitmap.GetPixels() == IntPtr.Zero || bitmap.RowBytes != rowBytes || bitmap.ByteCount != byteCount)
+                throw new InvalidDataException("Could not allocate a bitmap matching the worker metadata.");
+        }
+
+        internal static byte[] CreateErrorResponse(Exception exception, ParallelConversionError error = ParallelConversionError.Unknown)
+        {
+            var fault = exception as ParallelConversionException;
+
             return CreateMessage(writer =>
             {
                 writer.Write((byte)WorkerResponse.Error);
-                writer.Write(exception.GetType().FullName ?? exception.GetType().Name);
-                writer.Write(exception.Message);
-                WriteNullableString(writer, exception.StackTrace);
+                writer.Write((int)(fault?.Error ?? error));
+                writer.Write(fault?.RemoteExceptionType ?? exception.GetType().FullName ?? exception.GetType().Name);
+                writer.Write(TruncateDiagnostic(exception.Message));
+                WriteNullableString(writer, exception.StackTrace is { } trace ? TruncateDiagnostic(trace) : null);
             });
         }
+
+        private static string TruncateDiagnostic(string value) => value.Length > 32768 ? value[..32768] : value;
 
         internal static void ThrowIfError(BinaryReader reader)
         {
@@ -418,7 +434,17 @@ namespace PDFtoImage.Parallel.Internals
             if (response != WorkerResponse.Error)
                 throw new InvalidDataException("The worker returned an invalid response.");
 
-            throw new ParallelConversionException(reader.ReadString(), reader.ReadString(), ReadNullableString(reader));
+            var error = (ParallelConversionError)reader.ReadInt32();
+            var type = reader.ReadString();
+            var message = reader.ReadString();
+            var trace = ReadNullableString(reader);
+
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new InvalidDataException("The worker error response contains unexpected trailing data.");
+
+            if (!Enum.IsDefined(error))
+                error = ParallelConversionError.Unknown;
+            throw new ParallelConversionException(type, message, trace, error: error, isRemoteError: true);
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, int offset, int count)

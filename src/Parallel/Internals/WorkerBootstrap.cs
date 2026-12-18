@@ -53,7 +53,8 @@ namespace PDFtoImage.Parallel.Internals
             try
             {
                 using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
-                pipe.Connect(30000);
+                // The host owns the startup deadline and the worker lifetime.
+                pipe.Connect();
 
                 return WorkerHost.Run(pipe);
             }

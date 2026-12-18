@@ -1,3 +1,5 @@
+using System;
+
 namespace PDFtoImage.Parallel
 {
     /// <summary>
@@ -5,6 +7,7 @@ namespace PDFtoImage.Parallel
     /// </summary>
     public sealed record ProcessorOptions
     {
+        internal static readonly TimeSpan DefaultWorkerStartupTimeout = TimeSpan.FromSeconds(30);
         /// <summary>
         /// Maximum number of worker processes kept by the pool. Workers start on demand.
         /// A positive value is required; <see langword="null"/> uses <see cref="System.Environment.ProcessorCount"/>.
@@ -19,6 +22,47 @@ namespace PDFtoImage.Parallel
         /// Cleanup does not wait for render slots. Returned bitmaps are owned by the caller and are not counted.
         /// </summary>
         public int? SlotCount { get; init; }
+
+        /// <summary>Maximum PDF input size in bytes. <see langword="null"/> adds no limit.</summary>
+        public long? MaxPdfBytes { get; init; }
+
+        /// <summary>Maximum number of pages in an input PDF. <see langword="null"/> adds no limit.</summary>
+        public int? MaxPageCount { get; init; }
+
+        /// <summary>
+        /// Maximum width times height of a rendered page in pixels. <see langword="null"/> adds no limit.
+        /// At 300 DPI (print quality), an A4 page (210 × 297 mm) is approximately 2,481 × 3,508 pixels
+        /// (8.70 million pixels). A US Letter page (8.5 × 11 inches) is 2,550 × 3,300 pixels
+        /// (8.42 million pixels).
+        /// </summary>
+        public long? MaxRenderPixels { get; init; }
+
+        /// <summary>Maximum stride times height in bytes of the final raw raster. <see langword="null"/> adds no limit.</summary>
+        public long? MaxBitmapBytes { get; init; }
+
+        /// <summary>
+        /// Maximum outstanding render jobs per page enumeration, including queued jobs and buffered results.
+        /// <see langword="null"/> uses the default look-ahead based on pool capacity.
+        /// </summary>
+        public int? MaxParallelismPerDocument { get; init; }
+
+        /// <summary>Deadline for a worker to connect and complete its handshake. The default is 30 seconds. <see langword="null"/> disables it.</summary>
+        public TimeSpan? WorkerStartupTimeout { get; init; } = DefaultWorkerStartupTimeout;
+
+        /// <summary>Deadline to acquire a worker slot after input preparation. The default <see langword="null"/> disables it.</summary>
+        public TimeSpan? QueueTimeout { get; init; }
+
+        /// <summary>
+        /// Deadline for one worker operation after startup, including loading, metadata, rendering or encoding and its response.
+        /// Applies separately to document unloading. The default <see langword="null"/> disables it.
+        /// </summary>
+        public TimeSpan? RenderTimeout { get; init; }
+
+        /// <summary>
+        /// Maximum age of a worker after its handshake. An expired worker completes its current job before retirement.
+        /// The default <see langword="null"/> disables recycling.
+        /// </summary>
+        public TimeSpan? MaxWorkerLifetime { get; init; }
 
         /// <summary>
         /// How PDFs and raw bitmap pixels are exchanged with workers. The default

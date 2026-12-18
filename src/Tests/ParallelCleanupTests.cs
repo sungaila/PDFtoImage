@@ -259,13 +259,13 @@ namespace PDFtoImage.Tests
             }
         }
 
-        private sealed class ReadOnlyPartialPdfStream : MemoryStream
+        private sealed class ReadOnlyPartialPdfStream(string directory) : MemoryStream
         {
             internal string? PartialPath;
 
-            public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                PartialPath = ((FileStream)destination).Name;
+                PartialPath = Directory.GetFiles(directory).Single();
                 File.SetAttributes(PartialPath, FileAttributes.ReadOnly);
                 throw new IOException("copy failure");
             }
@@ -274,10 +274,11 @@ namespace PDFtoImage.Tests
         [TestMethod, OSCondition(OperatingSystems.Windows)]
         public async Task TempPdfCleanupPreservesCopyAndDeletionFailures()
         {
-            using var stream = new ReadOnlyPartialPdfStream();
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+            using var stream = new ReadOnlyPartialPdfStream(directory.FullName);
             try
             {
-                var error = await Assert.ThrowsExactlyAsync<AggregateException>(() => PdfInputReader.WriteTempFileAsync(stream, Path.GetTempPath(), TestContext!.CancellationToken));
+                var error = await Assert.ThrowsExactlyAsync<AggregateException>(() => PdfInputReader.WriteTempFileAsync(stream, directory.FullName, TestContext!.CancellationToken));
                 Assert.HasCount(2, error.InnerExceptions);
                 Assert.AreEqual("copy failure", error.InnerExceptions[0].Message);
                 Assert.IsInstanceOfType<UnauthorizedAccessException>(error.InnerExceptions[1]);
@@ -289,6 +290,7 @@ namespace PDFtoImage.Tests
                     File.SetAttributes(stream.PartialPath, FileAttributes.Normal);
                     File.Delete(stream.PartialPath);
                 }
+                directory.Delete();
             }
         }
 

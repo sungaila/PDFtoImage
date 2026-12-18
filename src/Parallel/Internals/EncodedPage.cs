@@ -1,0 +1,85 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace PDFtoImage.Parallel.Internals
+{
+    internal sealed class EncodedPage(ReadOnlyMemory<byte> bytes, TemporaryImageFile? file, long length, long pixels) : IDisposable
+    {
+        internal long Length { get; } = length;
+
+        internal long Pixels { get; } = pixels;
+
+        internal Task CopyToAsync(Stream destination, CancellationToken cancellationToken) =>
+            file != null
+                ? file.Stream.CopyToAsync(destination, cancellationToken)
+                : destination.WriteAsync(bytes, cancellationToken).AsTask();
+
+        public void Dispose() => file?.Dispose();
+    }
+
+    internal sealed class TemporaryImageFile(string path, FileStream stream) : IDisposable
+    {
+        internal string Path { get; } = path;
+
+        internal FileStream Stream { get; } = stream;
+
+        internal static TemporaryImageFile Create(string directory, string suffix)
+        {
+            var path = System.IO.Path.Combine(directory, "PDFtoImage.Parallel." + Guid.NewGuid().ToString("N") + suffix);
+            var created = false;
+
+            try
+            {
+                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+
+                if (!OperatingSystem.IsWindows())
+                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                using (new FileStream(path, options))
+                    created = true;
+
+                var lifetime = FileOptions.Asynchronous | FileOptions.SequentialScan;
+
+                if (OperatingSystem.IsWindows())
+                {
+                    File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Temporary);
+                    lifetime |= FileOptions.DeleteOnClose;
+                }
+
+                return new TemporaryImageFile(path, new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 4096, lifetime));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                var error = ParallelConversionException.FromError(ParallelConversionError.TemporaryStorageFailed, "Could not open a temporary image file.", exception);
+
+                if (created)
+                {
+                    try
+                    {
+                        File.Delete(path);
+                    }
+                    catch (Exception cleanup)
+                    {
+                        throw new AggregateException(error, cleanup);
+                    }
+                }
+                throw error;
+            }
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Stream.Dispose();
+            }
+            finally
+            {
+                if (!OperatingSystem.IsWindows())
+                    File.Delete(Path);
+            }
+        }
+    }
+}

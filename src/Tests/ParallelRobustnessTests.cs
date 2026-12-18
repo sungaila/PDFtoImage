@@ -258,7 +258,7 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public async Task StartupConnectionWithoutHelloTimesOut()
+        public async Task StartupConnectionWithoutHelloHonorsCancellation()
         {
             var pipeName = "PDFtoImage.Tests." + Guid.NewGuid().ToString("N");
             using var server = new System.IO.Pipes.NamedPipeServerStream(pipeName, System.IO.Pipes.PipeDirection.InOut, 1,
@@ -268,8 +268,10 @@ namespace PDFtoImage.Tests
             await server.WaitForConnectionAsync(TestContext.CancellationToken);
             await connect;
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
-            await Assert.ThrowsExactlyAsync<TimeoutException>(() => WorkerConnection.ReadHelloAsync(server, TestContext.CancellationToken, timeout.Token));
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+            var hello = WorkerConnection.ReadHelloAsync(server, cancellation.Token);
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => hello);
         }
 
         [TestMethod]
@@ -361,16 +363,28 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public void WorkerDocumentSupportsChangingOptionsAndOwnsItsStream()
+        public async Task WorkerDocumentSupportsChangingOptionsAndOwnsItsStream()
         {
+            async Task<SKBitmap> RenderAsync(WorkerDocument document, int page, RenderOptions options)
+            {
+                using var pipe = new MemoryStream();
+
+                WorkerBitmapRenderer.Render(pipe, document, page, options, null, static () => { });
+                pipe.Position = 0;
+
+                return await WorkerProtocol.ReadIpcBitmapAsync(pipe, default, TestContext!.CancellationToken);
+            }
+
             using var stream = new MemoryStream(Pdf);
+
             using (var document = new WorkerDocument(stream, null))
             {
-                using var first = document.Render(2, new RenderOptions(Dpi: 40));
-                using var rotated = document.Render(0, new RenderOptions(Dpi: 30, Grayscale: true));
+                using var first = await RenderAsync(document, 2, new RenderOptions(Dpi: 40));
+                using var rotated = await RenderAsync(document, 0, new RenderOptions(Dpi: 30, Grayscale: true));
                 using var expected = global::PDFtoImage.Conversion.ToImage(Pdf, 0, options: new RenderOptions(Dpi: 30, Grayscale: true));
+                using var third = await RenderAsync(document, 1, new RenderOptions(Dpi: 40));
+
                 AssertBitmapsEqual(expected, rotated);
-                using var third = document.Render(1, new RenderOptions(Dpi: 40));
                 ComparePage(first, 2);
                 ComparePage(third, 1);
                 Assert.IsTrue(stream.CanRead);
@@ -574,10 +588,11 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public void InvalidBitmapDimensionsAreRejectedBeforeNativeAllocation()
+        public async Task InvalidBitmapDimensionsAreRejectedBeforeNativeAllocation()
         {
             var payload = WorkerProtocol.CreateMessage(writer =>
             {
+                writer.Write((byte)WorkerResponse.Success);
                 writer.Write(int.MaxValue);
                 writer.Write(int.MaxValue);
                 writer.Write((int)SKColorType.Bgra8888);
@@ -586,21 +601,28 @@ namespace PDFtoImage.Tests
                 writer.Write(4);
                 writer.Write(0);
             });
-            Assert.ThrowsExactly<InvalidDataException>(() => WorkerProtocol.ReadBitmap(payload));
-            Assert.ThrowsExactly<InvalidDataException>(() => WorkerProtocol.ReadBitmap([1, 2, 3]));
+            using var pipe = new MemoryStream();
+
+            WorkerProtocol.WriteMessage(pipe, payload);
+            WorkerProtocol.WriteMessage(pipe, [1, 2, 3]);
+            pipe.Position = 0;
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => WorkerProtocol.ReadIpcBitmapAsync(pipe, default, TestContext!.CancellationToken));
+            pipe.Position = sizeof(int) + payload.Length;
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => WorkerProtocol.ReadIpcBitmapAsync(pipe, default, TestContext!.CancellationToken));
         }
 
         [TestMethod]
         public async Task ChunkedBitmapTransferPreservesEveryPixelByte()
         {
             using var original = new SKBitmap(320, 240, SKColorType.Bgra8888, SKAlphaType.Premul);
-            original.Erase(new SKColor(40, 80, 120, 160));
             using var pipe = new MemoryStream();
-            await WorkerProtocol.WriteBitmapResponseAsync(pipe, original, TestContext!.CancellationToken);
+
+            original.Erase(new SKColor(40, 80, 120, 160));
+            WorkerProtocol.WriteBitmapResponse(pipe, original.GetPixels(), original.Width, original.Height, original.RowBytes);
             pipe.Position = 0;
-            var response = await WorkerProtocol.ReadMessageAsync(pipe, TestContext.CancellationToken);
-            Assert.IsNotNull(response);
-            using var decoded = WorkerProtocol.ReadBitmap(response, 1);
+
+            using var decoded = await WorkerProtocol.ReadIpcBitmapAsync(pipe, default, TestContext!.CancellationToken);
+
             AssertBitmapsEqual(original, decoded);
             Assert.AreEqual(pipe.Length, pipe.Position);
         }
