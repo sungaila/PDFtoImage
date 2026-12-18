@@ -505,20 +505,23 @@ namespace PDFtoImage.Parallel.Internals
         private async Task<WorkerConnection> GetOrStartWorkerAsync(Slot slot, CancellationToken cancellationToken)
         {
             WorkerConnection? previous;
+            bool exited;
 
             lock (_gate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_disposed, typeof(ParallelPdfProcessor));
                 previous = slot.Worker;
-                if (previous != null && !slot.Starting && !HasExpired(slot))
+                exited = previous?.HasExited == true;
+
+                if (previous != null && !exited && !slot.Starting && !HasExpired(slot))
                     return previous;
 
                 slot.Starting = true;
             }
 
             if (previous != null)
-                DiscardWorker(slot, previous, previous.HasExited ? "crashed" : "recycled");
+                DiscardWorker(slot, previous, exited ? "crashed" : "recycled");
 
             var startedAt = _clock.GetTimestamp();
             var outcome = "success";
