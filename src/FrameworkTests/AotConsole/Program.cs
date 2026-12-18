@@ -26,7 +26,18 @@ public static class Program
         Console.WriteLine("Renderer: PDFtoImage.Parallel");
         await using var processor = new PDFtoImage.Parallel.ParallelPdfProcessor(
             new PDFtoImage.Parallel.ProcessorOptions { WorkerCount = 2 });
-        using var bitmap = await processor.ToImageAsync(input, 0);
+        using var bitmap = await processor.ToImageAsync(input, 0, leaveOpen: true);
+        var count = await processor.GetPageCountAsync(input, leaveOpen: true);
+        var sizes = await processor.GetPageSizesAsync(input, leaveOpen: true);
+        if (count != 1 || sizes.Count != count || sizes[0] != await processor.GetPageSizeAsync(input, ^1, leaveOpen: true))
+            throw new InvalidOperationException("The worker returned unexpected page metadata.");
+
+        using var encoded = new MemoryStream();
+        await processor.EncodeAsync(input, encoded, PDFtoImage.Parallel.ImageEncodingFormat.Png,
+            options: new PDFtoImage.RenderOptions(Width: 128, Height: 64));
+        using var decoded = SkiaSharp.SKBitmap.Decode(encoded.ToArray());
+        if (decoded is not { Width: 128, Height: 64 })
+            throw new InvalidOperationException("The worker did not encode the expected PNG image.");
 #else
         Console.WriteLine("Renderer: PDFtoImage");
         using var bitmap = PDFtoImage.Conversion.ToImage(input, 0);

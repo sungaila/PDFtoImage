@@ -1,8 +1,8 @@
 using PDFtoImage.Internals;
-using SkiaSharp;
 using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Runtime.Versioning;
 
 namespace PDFtoImage.Parallel.Internals
@@ -14,21 +14,17 @@ namespace PDFtoImage.Parallel.Internals
     {
         private readonly PdfDocument _document;
 
-        internal WorkerDocument(Stream stream, string? password)
+        internal WorkerDocument(Stream stream, string? password, ConversionLimits limits = default)
         {
-            _document = PdfDocument.Load(stream, password, disposeStream: true);
+            Limits = limits;
+            _document = PdfDocument.Load(stream, password, disposeStream: true, limits.CheckPageCount);
         }
 
         internal int PageCount => _document.PageSizes.Count;
 
-        internal SKBitmap Render(int page, RenderOptions options)
-        {
-            if (page < 0 || page >= PageCount)
-                throw new ArgumentOutOfRangeException(nameof(page));
+        internal IReadOnlyList<SizeF> PageSizes => _document.PageSizes;
 
-            // Reuse both the native document and PDFtoImage's rendering logic.
-            return global::PDFtoImage.Conversion.ToImagesImpl(_document, options, [page]).Single();
-        }
+        internal ConversionLimits Limits { get; }
 
         internal void Render(int page, RenderOptions options, Func<int, int, (IntPtr Pixels, int RowBytes)> getPixels)
         {

@@ -15,11 +15,28 @@ namespace PDFtoImage.FrameworkTests.AspNetCore
             var app = builder.Build();
 
             app.MapGet("/", GetOutput);
+#if PDFTOIMAGE_PARALLEL
+            app.MapGet("/parallel/encoded", GetEncoded);
+#endif
 
             app.Run();
         }
 
 #if PDFTOIMAGE_PARALLEL
+        private static async Task<IResult> GetEncoded(IWebHostEnvironment hostingEnvironment,
+            PDFtoImage.Parallel.IParallelPdfProcessor processor, CancellationToken cancellationToken)
+        {
+            await using var input = File.OpenRead(Path.Combine(hostingEnvironment.WebRootPath, "SocialPreview.pdf"));
+            var sizes = await processor.GetPageSizesAsync(input, leaveOpen: true, cancellationToken: cancellationToken);
+            if (sizes.Count != 1 || sizes[0].Width <= 0 || sizes[0].Height <= 0)
+                return Results.Problem("Unexpected PDF page metadata.");
+
+            using var output = new MemoryStream();
+            await processor.EncodeAsync(input, output, PDFtoImage.Parallel.ImageEncodingFormat.Png,
+                options: new PDFtoImage.RenderOptions(Width: 128, Height: 64), cancellationToken: cancellationToken);
+            return Results.File(output.ToArray(), "image/png");
+        }
+
         private static async Task<string> GetOutput(IWebHostEnvironment hostingEnvironment, PDFtoImage.Parallel.IParallelPdfProcessor processor)
 #else
         private static string GetOutput(IWebHostEnvironment hostingEnvironment)

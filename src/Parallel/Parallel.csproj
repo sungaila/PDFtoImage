@@ -16,7 +16,7 @@
 	<!-- NuGet -->
 	<PropertyGroup>
 		<PdfToImageVersion Condition="'$(PdfToImageVersion)' == ''">$(ProductVersion)</PdfToImageVersion>
-		<VersionPrefix>1.0.0</VersionPrefix>
+		<VersionPrefix>2.0.0</VersionPrefix>
 		<VersionSuffix></VersionSuffix>
 		<Authors>David Sungaila</Authors>
 		<PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
@@ -24,9 +24,9 @@
 		<PackageIcon>Icon_128.png</PackageIcon>
 		<PackageProjectUrl>https://github.com/sungaila/PDFtoImage</PackageProjectUrl>
 		<Description>Renders PDF files in parallel by distributing PDFium work across isolated worker processes.</Description>
-		<PackageReleaseNotes>- Initial release for .NET 11 with parallel PDF rendering through isolated worker processes on Windows, Linux and macOS.
-- Added reusable worker pools, ordered page results and automatic worker cleanup.
-- Supports self-contained, trimmed single-file and Native AOT applications.</PackageReleaseNotes>
+		<PackageReleaseNotes>- Added page metadata, PNG, JPEG and WebP encoding and .NET telemetry.
+- Added resource limits, priorities, configurable timeouts, worker warmup and recycling.
+- Worker startup timeouts now throw ParallelConversionException (Error = Timeout, TimeoutPhase = WorkerStartup).</PackageReleaseNotes>
 		<PackageTags>PDF Bitmap Image Convert Conversion C# PDFium SkiaSharp Windows Linux macOS Parallel Multiprocess IPC</PackageTags>
 		<RepositoryUrl>https://github.com/sungaila/PDFtoImage.git</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>

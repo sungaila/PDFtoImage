@@ -125,6 +125,59 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        public async Task PageSelectionAndInputCleanupFailuresAreBothReported()
+        {
+            await using var processor = new ParallelPdfProcessor();
+            using var stream = new FailingDisposeStream();
+            var error = await Assert.ThrowsExactlyAsync<AggregateException>(async () =>
+            {
+                await foreach (var image in processor.ToImagesAsync(stream, FailingPages(), cancellationToken: TestContext!.CancellationToken))
+                    image.Dispose();
+            });
+
+            Assert.HasCount(2, error.InnerExceptions);
+            Assert.AreEqual("page selection failed", error.InnerExceptions[0].Message);
+            Assert.AreEqual("input disposal failed", error.InnerExceptions[1].Message);
+            Assert.IsEmpty(processor.WorkerProcessIds);
+        }
+
+        [TestMethod]
+        public async Task DisposedProcessorRejectsPageSelectionBeforeRunningUserCode()
+        {
+            var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1 });
+            using var stream = new TrackedInputStream();
+
+            await processor.DisposeAsync();
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(async () =>
+            {
+                await foreach (var image in processor.ToImagesAsync(stream, FailingPages(), cancellationToken: TestContext!.CancellationToken))
+                    image.Dispose();
+            });
+            Assert.AreEqual(1, stream.DisposeCount);
+        }
+
+        [TestMethod]
+        public async Task ShutdownStopsPageSelectionBetweenElements()
+        {
+            await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1 });
+            using var stream = new TrackedInputStream();
+
+            System.Collections.Generic.IEnumerable<int> Pages()
+            {
+                processor.Dispose();
+                yield return 0;
+                Assert.Fail("Enumeration continued after shutdown.");
+            }
+
+            await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                await foreach (var image in processor.ToImagesAsync(stream, Pages(), cancellationToken: TestContext!.CancellationToken))
+                    image.Dispose();
+            });
+            Assert.AreEqual(1, stream.DisposeCount);
+        }
+
+        [TestMethod]
         public async Task CanceledPageSelectionDoesNotRunUserEnumerator()
         {
             await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1 });

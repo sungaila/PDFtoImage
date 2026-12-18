@@ -50,6 +50,7 @@ namespace PDFtoImage.Parallel.Internals
             // UseAppHost=false has no application executable to re-run. Resolve the framework
             // host through PATH instead of re-executing the process currently hosting CoreCLR.
             var command = new WorkerLaunchCommand("dotnet", startupHookAssemblyName, []);
+
             command.Arguments.Add("exec");
 
             var depsFile = FindApplicationDepsFile(entryAssemblyPath);

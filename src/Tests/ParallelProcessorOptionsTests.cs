@@ -51,11 +51,12 @@ namespace PDFtoImage.Tests
 
         private sealed class CancelledCopyStream(CancellationTokenSource cancellation) : MemoryStream(Pdf, writable: false)
         {
-            public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await destination.WriteAsync(Pdf.AsMemory(0, 128), cancellationToken);
-                cancellation.Cancel();
+                if (Position != 0)
+                    cancellation.Cancel();
                 cancellationToken.ThrowIfCancellationRequested();
+                return base.ReadAsync(buffer[..Math.Min(buffer.Length, 128)], cancellationToken);
             }
         }
 
@@ -405,7 +406,7 @@ namespace PDFtoImage.Tests
         public async Task MappedModeDeletesPdfAfterEarlyExitAndWorkerError()
         {
             await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 2, TransferMode = ProcessorTransferMode.MemoryMappedFile });
-            await foreach (var image in processor.ToImagesAsync(OpenPdf(), options: new RenderOptions(Dpi: 40), cancellationToken: TestContext!.CancellationToken))
+            await foreach (var image in processor.ToImagesAsync(OpenPdf(), pages: null, options: new RenderOptions(Dpi: 40), cancellationToken: TestContext!.CancellationToken))
             {
                 image.Dispose();
                 break;
@@ -466,18 +467,27 @@ namespace PDFtoImage.Tests
             var path = Path.Combine(Path.GetTempPath(), "PDFtoImage.Parallel." + Guid.NewGuid().ToString("N") + ".bitmap.raw");
             try
             {
-                using var original = new SKBitmap(320, 240, SKColorType.Bgra8888, SKAlphaType.Premul);
-                original.Erase(new SKColor(40, 80, 120, 160));
+                var options = new RenderOptions(Dpi: 40);
+                using var original = Conversion.ToImage(Pdf, options: options);
+                using var document = new WorkerDocument(OpenPdf(), null);
                 using var pipe = new MemoryStream();
+
                 using (var creator = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-                WorkerProtocol.WriteMappedBitmapResponse(pipe, original, path);
+                WorkerBitmapRenderer.Render(pipe, document, 0, options, path, static () => { });
                 pipe.Position = 0;
+
                 var response = WorkerProtocol.ReadMessage(pipe)!;
                 using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
                 using var decoded = WorkerProtocol.ReadMappedBitmap(response, 1, file);
+
                 AssertBitmapsEqual(original, decoded);
                 Assert.AreEqual(original.ByteCount, new FileInfo(path).Length);
                 Assert.ThrowsExactly<InvalidDataException>(() => WorkerProtocol.ReadMappedBitmap([1, 2, 3], 0, file));
+
+                var limits = new ConversionLimits(null, null, null, original.ByteCount - 1);
+                var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.ReadMappedBitmap(response, 1, file, limits));
+
+                Assert.AreEqual(ParallelConversionError.ResourceLimitExceeded, error.Error);
             }
             finally
             {

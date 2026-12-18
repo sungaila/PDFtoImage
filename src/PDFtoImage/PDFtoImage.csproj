@@ -23,8 +23,8 @@
 		<PackageIcon>Icon_128.png</PackageIcon>
 		<PackageProjectUrl>https://github.com/sungaila/PDFtoImage</PackageProjectUrl>
 		<Description>A .NET library to render PDF files into images.</Description>
-		<PackageReleaseNotes>- Add netstandard2.0 target framework.
-- Remove net471 and net481 target frameworks.
+		<PackageReleaseNotes>- Add netstandard2.0 as target framework.
+- Remove net471 and net481 as target frameworks.
 - Fixed a TypeLoadException when using System.Index or System.Range types on modern .NET.
 - System.Index and System.Range now come from Microsoft.Bcl.Memory on .NET Standard 2.0.</PackageReleaseNotes>
 		<PackageTags>PDF Bitmap Image Convert Conversion C# PDFium SkiaSharp Skia PNG JPG JPEG WEBP Xamarin Android iOS MacCatalyst Catalyst MAUI wasm WebAssembly</PackageTags>

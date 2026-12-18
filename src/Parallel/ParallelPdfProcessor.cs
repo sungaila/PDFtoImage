@@ -2,9 +2,12 @@ using PDFtoImage.Parallel.Internals;
 using SkiaSharp;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,7 +28,9 @@ namespace PDFtoImage.Parallel
 
         private readonly bool _reuseFileStream;
 
-        private readonly int? _maxParallelism;
+        private readonly int? _maxParallelismPerDocument;
+
+        private readonly ConversionLimits _limits;
 
         private readonly string _tempDirectory;
 
@@ -50,16 +55,29 @@ namespace PDFtoImage.Parallel
 
         /// <summary>Creates a reusable pool with the specified worker and transfer options.</summary>
         /// <param name="options">Settings read once when the processor is constructed.</param>
-        public ParallelPdfProcessor(ProcessorOptions options)
+        public ParallelPdfProcessor(ProcessorOptions options) : this(options, null) { }
+
+        /// <summary>Creates a processor and uses the supplied meter factory to publish metrics.</summary>
+        public ParallelPdfProcessor(ProcessorOptions options, IMeterFactory? meterFactory)
+            : this(options, meterFactory, TimeProvider.System) { }
+
+        internal ParallelPdfProcessor(ProcessorOptions options, IMeterFactory? meterFactory, TimeProvider timeProvider)
         {
             ArgumentNullException.ThrowIfNull(options);
+            ValidateLimit(options.WorkerCount, nameof(options.WorkerCount));
+            ValidateLimit(options.SlotCount, nameof(options.SlotCount));
+            ValidateLimit(options.MaxPdfBytes, nameof(options.MaxPdfBytes));
+            ValidateLimit(options.MaxPageCount, nameof(options.MaxPageCount));
+            ValidateLimit(options.MaxRenderPixels, nameof(options.MaxRenderPixels));
+            ValidateLimit(options.MaxBitmapBytes, nameof(options.MaxBitmapBytes));
+            ValidateLimit(options.MaxParallelismPerDocument, nameof(options.MaxParallelismPerDocument));
+            ValidateDuration(options.WorkerStartupTimeout, nameof(options.WorkerStartupTimeout));
+            ValidateDuration(options.QueueTimeout, nameof(options.QueueTimeout));
+            ValidateDuration(options.RenderTimeout, nameof(options.RenderTimeout));
+            ValidateDuration(options.MaxWorkerLifetime, nameof(options.MaxWorkerLifetime), TimeSpan.MaxValue);
+            ValidateLimit(options.MaxJobsPerWorker, nameof(options.MaxJobsPerWorker));
 
             var count = options.WorkerCount ?? Environment.ProcessorCount;
-
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count, nameof(options.WorkerCount));
-
-            if (options.SlotCount is int maximum)
-                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum, nameof(options.SlotCount));
 
             if (!Enum.IsDefined(options.TransferMode))
                 throw new ArgumentOutOfRangeException(nameof(options.TransferMode));
@@ -79,8 +97,21 @@ namespace PDFtoImage.Parallel
 
             _transferMode = options.TransferMode;
             _reuseFileStream = options.ReuseFileStream;
-            _maxParallelism = options.SlotCount;
-            _pool = new WorkerPool(count, options.SlotCount, options.TransferMode, _tempDirectory);
+            _maxParallelismPerDocument = options.MaxParallelismPerDocument;
+            _limits = new ConversionLimits(options.MaxPdfBytes, options.MaxPageCount, options.MaxRenderPixels, options.MaxBitmapBytes);
+            _pool = new WorkerPool(count, options.SlotCount, options.TransferMode, _tempDirectory, options, timeProvider, ParallelTelemetry.For(meterFactory));
+        }
+
+        private static void ValidateLimit(long? value, string name)
+        {
+            if (value <= 0)
+                throw new ArgumentOutOfRangeException(name, value, "The limit must be positive.");
+        }
+
+        private static void ValidateDuration(TimeSpan? value, string name, TimeSpan? maximum = null)
+        {
+            if (value <= TimeSpan.Zero || value > (maximum ?? ProcessorOptions.MaximumTimerDuration))
+                throw new ArgumentOutOfRangeException(name, value, "The duration must be positive and within the supported range.");
         }
 
         internal int[] WorkerProcessIds => _pool.WorkerProcessIds;
@@ -110,6 +141,7 @@ namespace PDFtoImage.Parallel
             }
 
             var errors = new List<Exception>();
+
             TryCleanup(_shutdown.Cancel, errors);
             TryCleanup(_pool.Dispose, errors);
             TryCleanup(CleanupFileRequests, errors);
@@ -132,10 +164,15 @@ namespace PDFtoImage.Parallel
             {
                 Dispose();
             }
-            catch (AggregateException) { /* Report all cleanup errors after draining below. */ }
+            catch (AggregateException)
+            {
+                /* Report all cleanup errors after draining below. */
+            }
 
             await _requestsDrained.Task.ConfigureAwait(false);
+
             var errors = new List<Exception>(_cleanupErrors!);
+
             try
             {
                 await _pool.DisposeAsync().ConfigureAwait(false);
@@ -152,6 +189,7 @@ namespace PDFtoImage.Parallel
             {
                 // The pool reports its synchronous failures again after draining.
                 var failures = new AggregateException(errors).Flatten().InnerExceptions.Distinct();
+
                 throw new AggregateException("PDF processor cleanup failed.", failures);
             }
         }
@@ -169,71 +207,189 @@ namespace PDFtoImage.Parallel
         }
 
         /// <inheritdoc />
-        public async Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default)
+        public Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.RenderPageAsync(pdf, page, options, token, (int)priority), cancellationToken);
+
+        // The range overload requires a Range argument.
+#pragma warning disable RS0026
+        /// <inheritdoc />
+        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            ToImagesFromStreamAsync(pdfStream, PageSelection.FromRange(pages), leaveOpen, password, options, (int)priority, cancellationToken);
+
+        /// <inheritdoc />
+        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int>? pages = null, bool leaveOpen = false, string? password = null, RenderOptions options = default, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            pages == null
+                ? ToImagesFromStreamAsync(pdfStream, PageSelection.All, leaveOpen, password, options, (int)priority, cancellationToken)
+                : ToImagesFromPagesAsync(pdfStream, pages, leaveOpen, password, options, (int)priority, cancellationToken);
+
+#pragma warning restore RS0026
+
+        /// <inheritdoc />
+        public Task<int> GetPageCountAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageCountAsync(pdf, token, (int)priority), cancellationToken);
+
+        /// <inheritdoc />
+        public Task<SizeF> GetPageSizeAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizeAsync(pdf, page, (int)priority, token), cancellationToken);
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<SizeF>> GetPageSizesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default) =>
+            RunSingleAsync(pdfStream, leaveOpen, password, (pdf, token) => _pool.GetPageSizesAsync(pdf, (int)priority, token), cancellationToken);
+
+        /// <inheritdoc />
+        public Task WarmupAsync(CancellationToken cancellationToken = default) => _pool.WarmupAsync(cancellationToken);
+
+        /// <inheritdoc />
+        public async Task EncodeAsync(Stream pdfStream, Stream destination, ImageEncodingFormat format, Index page = default,
+            bool leaveOpen = false, string? password = null, RenderOptions options = default,
+            ImageEncodingOptions? encodingOptions = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(destination);
             ArgumentNullException.ThrowIfNull(pdfStream);
-            SKBitmap? bitmap = null;
-            try
+            if (!destination.CanWrite || ReferenceEquals(destination, pdfStream))
+                throw new ArgumentException("The destination must be a separate writable stream.", nameof(destination));
+            if (!Enum.IsDefined(format))
+                throw new ArgumentOutOfRangeException(nameof(format));
+            if (encodingOptions?.Quality is < 0 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(encodingOptions), "Quality must be between 0 and 100.");
+            if (format == ImageEncodingFormat.Png && encodingOptions?.Quality != null)
+                throw new ArgumentException("PNG does not accept a quality setting.", nameof(encodingOptions));
+
+            var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
+
+            using (request)
             {
-                var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
-                using (request)
-                using (pdf)
+                var quality = encodingOptions?.Quality ?? 100;
+                var encoded = await RunOnDocumentAsync(pdf, (input, token) =>
+                    _pool.EncodePageAsync(input, page, options, format, quality, (int)priority, token), request.Token).ConfigureAwait(false);
+
+                try
                 {
-                    bitmap = await ToImageCoreAsync(pdf, page, options, request.Token).ConfigureAwait(false);
-                    return bitmap;
+                    await encoded.CopyToAsync(destination, request.Token).ConfigureAwait(false);
                 }
-            }
-            catch
-            {
-                // A result cannot be delivered if PDF or input stream cleanup fails.
-                bitmap?.Dispose();
-                throw;
+                catch (Exception failure)
+                {
+                    DisposeAfterFailure(encoded, failure);
+                    throw;
+                }
+
+                encoded.Dispose();
             }
         }
 
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesFromStreamAsync(pdfStream, PageSelection.All, leaveOpen, password, options, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, Range pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            ToImagesFromStreamAsync(pdfStream, PageSelection.FromRange(pages), leaveOpen, password, options, cancellationToken);
-
-        /// <inheritdoc />
-        public IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default)
-        {
-            ArgumentNullException.ThrowIfNull(pages);
-
-            return ToImagesFromPagesAsync(pdfStream, pages, leaveOpen, password, options, cancellationToken);
-        }
-
-        private async IAsyncEnumerable<SKBitmap> ToImagesFromPagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen, string? password, RenderOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        private async Task<T> RunSingleAsync<T>(Stream pdfStream, bool leaveOpen, string? password,
+            Func<PdfRequest, CancellationToken, Task<T>> run, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(pdfStream);
-            PageSelection selection;
+
+            var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
+
+            using (request)
+                return await RunOnDocumentAsync(pdf, run, request.Token).ConfigureAwait(false);
+        }
+
+        private async Task<T> RunOnDocumentAsync<T>(PdfRequest pdf, Func<PdfRequest, CancellationToken, Task<T>> run, CancellationToken cancellationToken)
+        {
+            T? result = default;
+            Exception? failure = null;
+
             try
             {
+                result = await run(pdf, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                selection = PageSelection.FromPages(global::PDFtoImage.Conversion.SnapshotPages(pages, cancellationToken));
             }
-            catch
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+
+            try
+            {
+                await _pool.ReleaseDocumentAsync(pdf).ConfigureAwait(false);
+            }
+            catch (Exception cleanup)
+            {
+                failure = CombineCleanupFailure(failure, cleanup);
+            }
+
+            try
+            {
+                pdf.Dispose();
+            }
+            catch (Exception cleanup)
+            {
+                failure = CombineCleanupFailure(failure, cleanup);
+            }
+
+            if (failure == null && cancellationToken.IsCancellationRequested)
+                failure = new OperationCanceledException(cancellationToken);
+
+            if (failure != null)
+            {
+                DisposeAfterFailure(result as IDisposable, failure);
+                ExceptionDispatchInfo.Throw(failure);
+            }
+
+            return result!;
+        }
+
+        private static Exception CombineCleanupFailure(Exception? failure, Exception cleanup) =>
+            failure == null ? cleanup : new AggregateException("The PDF operation and its cleanup failed.", failure, cleanup);
+
+        private static void DisposeAfterFailure(IDisposable? result, Exception failure)
+        {
+            try
+            {
+                result?.Dispose();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("The PDF operation and result cleanup failed.", failure, cleanup);
+            }
+        }
+
+        private async IAsyncEnumerable<SKBitmap> ToImagesFromPagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen, string? password, RenderOptions options, int priority, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(pdfStream);
+
+            PageSelection selection;
+
+            try
+            {
+                using var request = BeginRequest(cancellationToken);
+
+                selection = PageSelection.FromPages(global::PDFtoImage.Conversion.SnapshotPages(pages, request.Token));
+            }
+            catch (Exception failure)
             {
                 if (!leaveOpen)
-                    await pdfStream.DisposeAsync().ConfigureAwait(false);
+                {
+                    try
+                    {
+                        await pdfStream.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception cleanup)
+                    {
+                        throw CombineCleanupFailure(failure, cleanup);
+                    }
+                }
+
                 throw;
             }
 
-            await foreach (var bitmap in ToImagesFromStreamAsync(pdfStream, selection, leaveOpen, password, options, cancellationToken).ConfigureAwait(false))
+            await foreach (var bitmap in ToImagesFromStreamAsync(pdfStream, selection, leaveOpen, password, options, priority, cancellationToken).ConfigureAwait(false))
                 yield return bitmap;
         }
 
-        private async IAsyncEnumerable<SKBitmap> ToImagesFromStreamAsync(Stream pdfStream, PageSelection pages, bool leaveOpen, string? password, RenderOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        private async IAsyncEnumerable<SKBitmap> ToImagesFromStreamAsync(Stream pdfStream, PageSelection pages, bool leaveOpen, string? password, RenderOptions options, int priority, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(pdfStream);
+
             CancellationTokenSource enumerationCancellation;
 
             var (initialRequest, openedPdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
             using var pdf = openedPdf;
+
             using (var request = initialRequest)
             {
                 enumerationCancellation = CreateEnumerationCancellation(cancellationToken);
@@ -241,7 +397,7 @@ namespace PDFtoImage.Parallel
 
             using (enumerationCancellation)
             {
-                var iterator = ToImagesCoreAsync(pdf, pages, options, enumerationCancellation.Token)
+                var iterator = ToImagesCoreAsync(pdf, pages, options, priority, enumerationCancellation.Token)
                     .GetAsyncEnumerator(enumerationCancellation.Token);
                 await using var iteratorCleanup = iterator.ConfigureAwait(false);
 
@@ -269,64 +425,87 @@ namespace PDFtoImage.Parallel
         {
             RequestCancellation? request = null;
             PdfRequest? pdf = null;
+            Exception? failure = null;
+
             try
             {
-                try
-                {
-                    request = BeginRequest(cancellationToken);
-                    pdf = await ReadPdfAsync(pdfStream, password, request.Token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (!leaveOpen)
-                        await pdfStream.DisposeAsync().ConfigureAwait(false);
-                }
-
-                return (request, pdf);
+                request = BeginRequest(cancellationToken);
+                pdf = await ReadPdfAsync(pdfStream, password, request.Token).ConfigureAwait(false);
             }
-            catch
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+
+            if (!leaveOpen)
             {
                 try
                 {
-                    pdf?.Dispose();
+                    await pdfStream.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception cleanup)
+                {
+                    failure = CombineCleanupFailure(failure, cleanup);
+                }
+            }
+
+            if (failure != null)
+            {
+                try
+                {
+                    DisposeAfterFailure(pdf, failure);
                 }
                 finally
                 {
                     request?.Dispose();
                 }
-                throw;
+
+                ExceptionDispatchInfo.Throw(failure);
             }
+
+            return (request!, pdf!);
         }
 
         private async Task<PdfRequest> ReadPdfAsync(Stream pdfStream, string? password, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(pdfStream);
+
             PdfRequest? result = null;
+
             try
             {
                 _pool.ThrowIfDisposed();
                 cancellationToken.ThrowIfCancellationRequested();
+
                 if (_transferMode == ProcessorTransferMode.MemoryMappedFile)
                 {
                     if (_reuseFileStream && pdfStream is FileStream source && PdfInputReader.TryOpenSourceFile(source) is FileStream readable)
                     {
-                        result = new PdfRequest(readable.Name, readable, password, ReleaseFileRequest, deleteFile: false);
+                        result = new PdfRequest(readable.Name, readable, password, ReleaseFileRequest, deleteFile: false, limits: _limits);
+                        _limits.CheckPdfLength(readable.Length);
                         RegisterFileRequest(result);
+
                         return result;
                     }
 
-                    var (path, lifetime) = await PdfInputReader.WriteTempFileAsync(pdfStream, _tempDirectory, cancellationToken).ConfigureAwait(false);
-                    result = new PdfRequest(path, lifetime, password, ReleaseFileRequest, deleteOnClose: OperatingSystem.IsWindows());
+                    var (path, lifetime) = await PdfInputReader.WriteTempFileAsync(pdfStream, _tempDirectory, cancellationToken, _limits.MaxPdfBytes).ConfigureAwait(false);
+
+                    result = new PdfRequest(path, lifetime, password, ReleaseFileRequest, deleteOnClose: OperatingSystem.IsWindows(), limits: _limits);
                     RegisterFileRequest(result);
+
                     return result;
                 }
 
-                result = new PdfRequest(await PdfInputReader.ReadAsync(pdfStream, WorkerProtocol.GetMaximumPdfLength(password), cancellationToken).ConfigureAwait(false), password);
+                var bytes = await PdfInputReader.ReadAsync(pdfStream, WorkerProtocol.GetMaximumPdfLength(password), cancellationToken,
+                    _limits.MaxPdfBytes).ConfigureAwait(false);
+
+                result = new PdfRequest(bytes, password, _limits);
+
                 return result;
             }
-            catch
+            catch (Exception failure)
             {
-                result?.Dispose();
+                DisposeAfterFailure(result, failure);
                 throw;
             }
         }
@@ -349,10 +528,12 @@ namespace PDFtoImage.Parallel
         private void CleanupFileRequests()
         {
             PdfRequest[] requests;
+
             lock (_gate)
                 requests = [.. _fileRequests];
 
             List<Exception>? errors = null;
+
             foreach (var request in requests)
             {
                 try
@@ -369,31 +550,8 @@ namespace PDFtoImage.Parallel
                 throw new AggregateException("PDF file request cleanup failed.", errors);
         }
 
-        private async Task<SKBitmap> ToImageCoreAsync(PdfRequest request, Index page, RenderOptions options, CancellationToken cancellationToken)
-        {
-            _pool.ThrowIfDisposed();
-            SKBitmap? bitmap = null;
-            try
-            {
-                try
-                {
-                    bitmap = await _pool.RenderPageAsync(request, page, options, cancellationToken).ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return bitmap;
-                }
-                finally
-                {
-                    await _pool.ReleaseDocumentAsync(request).ConfigureAwait(false);
-                }
-            }
-            catch
-            {
-                bitmap?.Dispose();
-                throw;
-            }
-        }
-
-        private async IAsyncEnumerable<SKBitmap> ToImagesCoreAsync(PdfRequest request, PageSelection pages, RenderOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+        private async IAsyncEnumerable<SKBitmap> ToImagesCoreAsync(PdfRequest request, PageSelection pages, RenderOptions options,
+            int priority, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             _pool.ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
@@ -403,15 +561,17 @@ namespace PDFtoImage.Parallel
 
             try
             {
-                var pageCount = await _pool.GetPageCountAsync(request, cancellationToken).ConfigureAwait(false);
+                var pageCount = await _pool.GetPageCountAsync(request, cancellationToken, priority).ConfigureAwait(false);
                 var pageNumbers = pages.Resolve(pageCount);
 
                 if (pageNumbers.Length == 0)
                     yield break;
 
+                var lookAhead = Math.Min((long)_pool.EffectiveCapacity * 2, _maxParallelismPerDocument ?? int.MaxValue);
+
                 await foreach (var bitmap in OrderedScheduler.RunAsync(
-                    pageNumbers, (int)Math.Min(pageNumbers.Length, (long)Math.Min(_pool.WorkerCount, _maxParallelism ?? int.MaxValue) * 2),
-                    (page, token) => _pool.RenderPageAsync(request, page, options, token), cancellationToken).ConfigureAwait(false))
+                    pageNumbers, (int)Math.Min(pageNumbers.Length, lookAhead),
+                    (page, token) => _pool.RenderPageAsync(request, page, options, token, priority), cancellationToken).ConfigureAwait(false))
                 {
                     try
                     {
@@ -437,6 +597,7 @@ namespace PDFtoImage.Parallel
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+
                 return CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
             }
         }
@@ -532,6 +693,7 @@ namespace PDFtoImage.Parallel
                 if (_range.HasValue)
                 {
                     var (offset, length) = _range.Value.GetOffsetAndLength(pageCount);
+
                     return [.. Enumerable.Range(offset, length)];
                 }
 

@@ -49,18 +49,17 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public async Task WorkerCrashIsReportedAndReplacementIsLazy()
+        public async Task ExitedIdleWorkerIsReplacedBeforeRendering()
         {
             await using var processor = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1 });
             using var image = await processor.ToImageAsync(new MemoryStream(Pdf), options: new RenderOptions(Dpi: 40), cancellationToken: TestContext!.CancellationToken);
             using var process = Process.GetProcessById(processor.WorkerProcessIds.Single());
+
             process.Kill();
             await process.WaitForExitAsync(TestContext.CancellationToken);
-            var error = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
-                processor.ToImageAsync(new MemoryStream(Pdf), cancellationToken: TestContext.CancellationToken));
-            Assert.AreEqual("WorkerProcessTerminated", error.RemoteExceptionType);
-            Assert.IsEmpty(processor.WorkerProcessIds);
+
             using var replacement = await processor.ToImageAsync(new MemoryStream(Pdf), options: new RenderOptions(Dpi: 40), cancellationToken: TestContext.CancellationToken);
+
             AssertBitmapsEqual(image, replacement);
             Assert.AreNotEqual(process.Id, processor.WorkerProcessIds.Single());
         }

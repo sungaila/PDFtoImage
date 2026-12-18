@@ -46,11 +46,8 @@ namespace PDFtoImage.Tests
 
         private static void AssertSynchronizationResourcesDisposed(WorkerPool pool)
         {
-            var slots = (SemaphoreSlim)typeof(WorkerPool).GetField("_slots", Fields)!.GetValue(pool)!;
-            var documentCleanup = (SemaphoreSlim)typeof(WorkerPool).GetField("_documentCleanup", Fields)!.GetValue(pool)!;
             var shutdown = (CancellationTokenSource)typeof(WorkerPool).GetField("_shutdown", Fields)!.GetValue(pool)!;
-            Assert.ThrowsExactly<ObjectDisposedException>(() => slots.Wait(0));
-            Assert.ThrowsExactly<ObjectDisposedException>(() => documentCleanup.Wait(0));
+
             Assert.ThrowsExactly<ObjectDisposedException>(() => _ = shutdown.Token);
         }
 
@@ -93,49 +90,16 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public async Task ConcurrentCleanupDoesNotMissTemporarilyLeasedIdleWorker()
+        public async Task ConcurrentCleanupReleasesAllLoadedDocuments()
         {
-            await using var pool = new WorkerPool(1);
-            var request = new PdfRequest(Pdf, null);
-            await pool.GetPageCountAsync(request, TestContext!.CancellationToken);
+            await using var pool = new WorkerPool(2);
+            using var first = new PdfRequest(Pdf, null);
+            using var second = new PdfRequest(Pdf, null);
+            var token = TestContext!.CancellationToken;
 
-            var poolType = typeof(WorkerPool);
-            var documentCleanup = (SemaphoreSlim)poolType.GetField("_documentCleanup", Fields)!.GetValue(pool)!;
-            var slots = (SemaphoreSlim)poolType.GetField("_slots", Fields)!.GetValue(pool)!;
-            var available = poolType.GetField("_available", Fields)!.GetValue(pool)!;
-            var tryPop = available.GetType().GetMethod("TryPop")!;
-            var push = available.GetType().GetMethod("Push")!;
-            object?[] arguments = [null];
+            await Task.WhenAll(pool.GetPageCountAsync(first, token), pool.GetPageCountAsync(second, token));
+            await Task.WhenAll(pool.ReleaseDocumentAsync(first), pool.ReleaseDocumentAsync(second));
 
-            Assert.IsTrue(documentCleanup.Wait(0, TestContext.CancellationToken));
-            var slotPermitHeld = false;
-            var slotHeld = false;
-            Task? release = null;
-
-            try
-            {
-                Assert.IsTrue(slots.Wait(0, TestContext.CancellationToken));
-                slotPermitHeld = true;
-                Assert.IsTrue((bool)tryPop.Invoke(available, arguments)!);
-                slotHeld = true;
-
-                // Simulate another cleanup temporarily owning this otherwise idle worker.
-                // This release must wait until the worker is visible again before scanning.
-                release = pool.ReleaseDocumentAsync(request);
-                Assert.IsFalse(release.IsCompleted, "A concurrent cleanup must wait until another cleanup returns its temporary worker leases.");
-            }
-            finally
-            {
-                if (slotHeld)
-                    push.Invoke(available, [arguments[0]]);
-
-                if (slotPermitHeld)
-                    slots.Release();
-
-                documentCleanup.Release();
-            }
-
-            await release!;
             Assert.IsTrue(pool.WorkerDocumentIds.All(id => id == null));
         }
 
@@ -145,7 +109,7 @@ namespace PDFtoImage.Tests
             internal readonly TaskCompletionSource AllowCleanup = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal bool ResourcesDisposed;
 
-            internal FailingStopPool() : base(1) { }
+            internal FailingStopPool() : base(3) { }
 
             internal void AddWorker(WorkerConnection worker)
             {
@@ -259,13 +223,13 @@ namespace PDFtoImage.Tests
             }
         }
 
-        private sealed class ReadOnlyPartialPdfStream : MemoryStream
+        private sealed class ReadOnlyPartialPdfStream(string directory) : MemoryStream
         {
             internal string? PartialPath;
 
-            public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                PartialPath = ((FileStream)destination).Name;
+                PartialPath = Directory.GetFiles(directory).Single();
                 File.SetAttributes(PartialPath, FileAttributes.ReadOnly);
                 throw new IOException("copy failure");
             }
@@ -274,10 +238,11 @@ namespace PDFtoImage.Tests
         [TestMethod, OSCondition(OperatingSystems.Windows)]
         public async Task TempPdfCleanupPreservesCopyAndDeletionFailures()
         {
-            using var stream = new ReadOnlyPartialPdfStream();
+            var directory = Directory.CreateTempSubdirectory("PDFtoImage.Tests.");
+            using var stream = new ReadOnlyPartialPdfStream(directory.FullName);
             try
             {
-                var error = await Assert.ThrowsExactlyAsync<AggregateException>(() => PdfInputReader.WriteTempFileAsync(stream, Path.GetTempPath(), TestContext!.CancellationToken));
+                var error = await Assert.ThrowsExactlyAsync<AggregateException>(() => PdfInputReader.WriteTempFileAsync(stream, directory.FullName, TestContext!.CancellationToken));
                 Assert.HasCount(2, error.InnerExceptions);
                 Assert.AreEqual("copy failure", error.InnerExceptions[0].Message);
                 Assert.IsInstanceOfType<UnauthorizedAccessException>(error.InnerExceptions[1]);
@@ -289,6 +254,7 @@ namespace PDFtoImage.Tests
                     File.SetAttributes(stream.PartialPath, FileAttributes.Normal);
                     File.Delete(stream.PartialPath);
                 }
+                directory.Delete();
             }
         }
 

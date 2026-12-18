@@ -61,6 +61,7 @@ namespace PDFtoImage.Tests
                 OpenPdf(pdf),
                 pages,
                 options: TestRenderOptions,
+                priority: RequestPriority.High,
 
                 cancellationToken: TestContext!.CancellationToken))
             {
@@ -95,27 +96,24 @@ namespace PDFtoImage.Tests
                     cancellationToken: TestContext!.CancellationToken));
 
             Assert.AreEqual(typeof(PdfInvalidFormatException).FullName, exception.RemoteExceptionType);
+            Assert.AreEqual(ParallelConversionError.InvalidDocument, exception.Error);
         }
 
         [TestMethod]
-        public async Task KilledWorkerProducesParallelConversionException()
+        public async Task ExitedIdleWorkerIsReplacedBeforeRendering()
         {
             var pdf = OtherPdf;
             await using var pool = new ParallelPdfProcessor(new ProcessorOptions { WorkerCount = 1 });
-            using var warmup = await pool.ToImageAsync(OpenPdf(pdf), options: TestRenderOptions, cancellationToken: TestContext!.CancellationToken);
+            using var expected = await pool.ToImageAsync(OpenPdf(pdf), options: TestRenderOptions, cancellationToken: TestContext!.CancellationToken);
             using var worker = Process.GetProcessById(pool.WorkerProcessIds.Single());
+            var handle = worker.SafeHandle;
 
             worker.Kill();
-            await worker.WaitForExitAsync(TestContext.CancellationToken);
+            Assert.IsTrue(handle.TryWaitForExit(TimeSpan.FromSeconds(10), out _));
 
-            var exception = await Assert.ThrowsExactlyAsync<ParallelConversionException>(() =>
-                pool.ToImageAsync(OpenPdf(pdf), options: TestRenderOptions, cancellationToken: TestContext.CancellationToken));
-
-            Assert.AreEqual("WorkerProcessTerminated", exception.RemoteExceptionType);
-            Assert.IsInstanceOfType<IOException>(exception.InnerException);
             using var recovered = await pool.ToImageAsync(OpenPdf(pdf), options: TestRenderOptions, cancellationToken: TestContext.CancellationToken);
+
             Assert.AreNotEqual(worker.Id, pool.WorkerProcessIds.Single());
-            using var expected = global::PDFtoImage.Conversion.ToImage(pdf, options: TestRenderOptions);
             AssertBitmapsEqual(expected, recovered);
         }
 

@@ -88,7 +88,7 @@ namespace PDFtoImage.Tests
             using var worker = WorkerProcessLauncher.Start(pipeName, out var lifetime);
             using var lifetimeHandle = lifetime ?? throw new InvalidOperationException("macOS workers require a parent lifetime handle.");
             await pipe.WaitForConnectionAsync(timeout.Token);
-            await WorkerConnection.ReadHelloAsync(pipe, timeout.Token, timeout.Token);
+            await WorkerConnection.ReadHelloAsync(pipe, timeout.Token);
             lifetimeHandle.Dispose();
             await worker.WaitForExitAsync(timeout.Token);
         }

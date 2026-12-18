@@ -1,3 +1,4 @@
+using SkiaSharp;
 using System;
 using System.IO;
 using System.IO.MemoryMappedFiles;
@@ -11,34 +12,21 @@ namespace PDFtoImage.Parallel.Internals
     [SupportedOSPlatform("macos")]
     internal static class WorkerBitmapRenderer
     {
-        internal static void Render(Stream pipe, WorkerDocument document, int page, RenderOptions options, string? bitmapPath)
+        internal static void Render(Stream pipe, WorkerDocument document, int page, RenderOptions options, string? bitmapPath, Action beginResponse)
         {
-            if (bitmapPath == null)
-                RenderToIpc(pipe, document, page, options);
-            else
-                RenderToFile(pipe, document, page, options, bitmapPath);
-        }
+            if (bitmapPath != null)
+            {
+                RenderToFile(pipe, document, page, options, bitmapPath, beginResponse);
 
-        private static void RenderToIpc(Stream pipe, WorkerDocument document, int page, RenderOptions options)
-        {
-            IntPtr pixels = IntPtr.Zero;
-            var width = 0;
-            var height = 0;
-            var rowBytes = 0;
+                return;
+            }
+
+            var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: true);
 
             try
             {
-                document.Render(page, options, (renderWidth, renderHeight) =>
-                {
-                    width = renderWidth;
-                    height = renderHeight;
-                    rowBytes = checked(width * 4);
-                    WorkerProtocol.ValidateIpcBitmapLength(checked(rowBytes * height));
-                    pixels = Marshal.AllocHGlobal(rowBytes * height);
-                    return (pixels, rowBytes);
-                });
-
-                WorkerProtocol.WriteBitmapResponse(pipe, pixels, width, height, rowBytes);
+                beginResponse();
+                WorkerProtocol.WriteBitmapResponse(pipe, pixels, width, height, stride);
             }
             finally
             {
@@ -46,45 +34,132 @@ namespace PDFtoImage.Parallel.Internals
             }
         }
 
-        private static unsafe void RenderToFile(Stream pipe, WorkerDocument document, int page, RenderOptions options, string bitmapPath)
+        internal static void Encode(Stream pipe, WorkerDocument document, int page, RenderOptions options, string? path,
+            ImageEncodingFormat format, int quality, Action beginResponse)
+        {
+            var skiaFormat = format switch
+            {
+                ImageEncodingFormat.Png => SKEncodedImageFormat.Png,
+                ImageEncodingFormat.Jpeg => SKEncodedImageFormat.Jpeg,
+                ImageEncodingFormat.Webp => SKEncodedImageFormat.Webp,
+                _ => throw new InvalidDataException("The worker received an unknown image format.")
+            };
+
+            var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: false);
+
+            try
+            {
+                using var pixmap = new SKPixmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul), pixels, stride);
+                using var data = pixmap.Encode(skiaFormat, quality)
+                    ?? throw ParallelConversionException.FromError(ParallelConversionError.EncodingFailed, "The image encoder could not encode the PDF page.");
+                var header = WorkerProtocol.CreateEncodedImageHeader((long)width * height, data.Size, path == null);
+
+                if (path == null)
+                {
+                    beginResponse();
+                    WorkerProtocol.WriteMessage(pipe, header, data.AsSpan());
+
+                    return;
+                }
+
+                // Keep file I/O on the managed side, outside Skia's stream callbacks.
+                try
+                {
+                    using var file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read | FileShare.Delete);
+
+                    data.SaveTo(file);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    throw ParallelConversionException.FromError(ParallelConversionError.TemporaryStorageFailed, "The worker could not write the encoded image file.", exception);
+                }
+
+                beginResponse();
+                WorkerProtocol.WriteMessage(pipe, header);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pixels);
+            }
+        }
+
+        private static (IntPtr Pixels, int Width, int Height, int Stride) RenderToBuffer(
+            WorkerDocument document, int page, RenderOptions options, bool ipcBitmap)
+        {
+            IntPtr pixels = IntPtr.Zero;
+            var width = 0;
+            var height = 0;
+            var stride = 0;
+
+            try
+            {
+                document.Render(page, options, (renderWidth, renderHeight) =>
+                {
+                    width = renderWidth;
+                    height = renderHeight;
+                    stride = checked(width * 4);
+                    document.Limits.CheckBitmap(width, height, stride);
+
+                    var length = checked(stride * height);
+
+                    if (ipcBitmap)
+                        WorkerProtocol.ValidateIpcBitmapLength(length);
+
+                    pixels = Marshal.AllocHGlobal(length);
+
+                    return (pixels, stride);
+                });
+
+                return (pixels, width, height, stride);
+            }
+            catch
+            {
+                Marshal.FreeHGlobal(pixels);
+                throw;
+            }
+        }
+
+        private static unsafe void RenderToFile(Stream pipe, WorkerDocument document, int page, RenderOptions options,
+            string bitmapPath, Action beginResponse)
         {
             var width = 0;
             var height = 0;
-            var rowBytes = 0;
+            var stride = 0;
             var byteCount = 0;
 
-            using (var file = new FileStream(bitmapPath, FileMode.Open, FileAccess.ReadWrite,
-                FileShare.Read | FileShare.Delete, 4096, FileOptions.SequentialScan))
+            try
             {
+                using var file = new FileStream(bitmapPath, FileMode.Open, FileAccess.ReadWrite,
+                    FileShare.Read | FileShare.Delete, 4096, FileOptions.SequentialScan);
                 MemoryMappedFile? mapping = null;
                 MemoryMappedViewAccessor? view = null;
-                var pointerAcquired = false;
+                byte* pointer = null;
+
                 try
                 {
                     document.Render(page, options, (renderWidth, renderHeight) =>
                     {
                         width = renderWidth;
                         height = renderHeight;
-                        rowBytes = checked(width * 4);
-                        byteCount = checked(rowBytes * height);
-                        if (byteCount <= 0)
-                            throw new InvalidDataException("The rendered bitmap has no pixels.");
-
+                        stride = checked(width * 4);
+                        document.Limits.CheckBitmap(width, height, stride);
+                        byteCount = checked(stride * height);
                         file.SetLength(byteCount);
                         mapping = MemoryMappedFile.CreateFromFile(file, null, byteCount,
                             MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: true);
                         view = mapping.CreateViewAccessor(0, byteCount, MemoryMappedFileAccess.Write);
-                        byte* pointer = null;
+
+                        // PDFium writes directly to this address until document.Render returns.
                         view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-                        pointerAcquired = true;
-                        return ((IntPtr)(pointer + view.PointerOffset), rowBytes);
+
+                        return ((IntPtr)(pointer + view.PointerOffset), stride);
                     });
                 }
                 finally
                 {
                     try
                     {
-                        if (pointerAcquired)
+                        if (pointer != null)
                             view!.SafeMemoryMappedViewHandle.ReleasePointer();
                     }
                     finally
@@ -100,8 +175,13 @@ namespace PDFtoImage.Parallel.Internals
                     }
                 }
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                throw ParallelConversionException.FromError(ParallelConversionError.TemporaryStorageFailed, "The worker could not map the bitmap file.", exception);
+            }
 
-            WorkerProtocol.WriteMappedBitmapMetadataResponse(pipe, width, height, rowBytes, byteCount);
+            beginResponse();
+            WorkerProtocol.WriteMappedBitmapMetadataResponse(pipe, width, height, stride, byteCount);
         }
     }
 }
