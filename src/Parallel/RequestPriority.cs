@@ -1,11 +1,11 @@
 namespace PDFtoImage.Parallel
 {
     /// <summary>
-    /// Suggested priorities for PDF conversion requests. Use the integral value or supply any <see cref="int"/>.
+    /// Priorities for PDF conversion requests. Use the integral value or supply any <see cref="int"/>.
     /// Higher values are dispatched first when a worker slot becomes available. Equal values are dispatched in
     /// arrival order. Running work is not interrupted and sustained higher-priority traffic can starve lower priorities.
     /// </summary>
-    public enum RequestPriority : int
+    public enum RequestPriority
     {
         /// <summary>The lowest possible priority.</summary>
         Lowest = int.MinValue,

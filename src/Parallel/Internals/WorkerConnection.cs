@@ -22,7 +22,6 @@ namespace PDFtoImage.Parallel.Internals
         private Task? _exitTask;
         private bool _synchronized = true;
 
-        private Guid? _documentId;
         private int _pageCount;
         private int _documentLoadCount;
 
@@ -32,6 +31,7 @@ namespace PDFtoImage.Parallel.Internals
         }
 
         internal int ProcessId => _process?.ProcessId ?? 0;
+
         internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
         internal bool HasExited
@@ -54,16 +54,20 @@ namespace PDFtoImage.Parallel.Internals
         }
 
         internal bool IsReusable => _synchronized && !IsDisposed;
-        internal Guid? DocumentId => _documentId;
-        internal int DocumentLoadCount => _documentLoadCount;
 
-        internal static Task<WorkerConnection> StartAsync(CancellationToken cancellationToken) =>
-            StartAsync(cancellationToken, ProcessorOptions.DefaultWorkerStartupTimeout, TimeProvider.System);
+        internal PdfRequest.DocumentState? LoadedDocument { get; private set; }
+
+        internal Guid? DocumentId => LoadedDocument?.Id;
+
+        internal int DocumentLoadCount => _documentLoadCount;
 
         internal delegate SafeProcessHandle StartProcess(string pipeName, out SafeFileHandle? lifetime);
 
-        internal static async Task<WorkerConnection> StartAsync(CancellationToken cancellationToken, TimeSpan? timeout,
-            TimeProvider timeProvider, StartProcess? startProcess = null)
+        internal static Task<WorkerConnection> StartAsync(CancellationToken cancellationToken) =>
+            StartAsync(ProcessorOptions.DefaultWorkerStartupTimeout, TimeProvider.System, WorkerProcessLauncher.Start, cancellationToken);
+
+        internal static async Task<WorkerConnection> StartAsync(TimeSpan? timeout, TimeProvider timeProvider,
+            StartProcess startProcess, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -86,7 +90,7 @@ namespace PDFtoImage.Parallel.Internals
 
                 token.ThrowIfCancellationRequested();
 
-                var process = (startProcess ?? WorkerProcessLauncher.Start)(pipeName, out worker._lifetime);
+                var process = startProcess(pipeName, out worker._lifetime);
 
                 worker._process = process;
 
@@ -100,6 +104,7 @@ namespace PDFtoImage.Parallel.Internals
                 {
                     token.ThrowIfCancellationRequested();
                     await exitTask.ConfigureAwait(false);
+
                     throw new EndOfStreamException("The PDF conversion worker exited before connecting.");
                 }
 
@@ -137,7 +142,7 @@ namespace PDFtoImage.Parallel.Internals
 
         internal async Task UnloadDocumentAsync(Guid requestId, CancellationToken cancellationToken)
         {
-            if (_documentId != requestId)
+            if (DocumentId != requestId)
                 return;
 
             var request = WorkerProtocol.CreateMessage(writer =>
@@ -148,7 +153,7 @@ namespace PDFtoImage.Parallel.Internals
 
             await ExchangeAsync(request, async token =>
             {
-                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(token, 1024 * 1024).ConfigureAwait(false));
+                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(WorkerProtocol.MaximumControlMessageLength, token).ConfigureAwait(false));
 
                 WorkerProtocol.ThrowIfError(reader);
                 CheckEnd(reader);
@@ -156,17 +161,16 @@ namespace PDFtoImage.Parallel.Internals
                 return true;
             }, cancellationToken).ConfigureAwait(false);
 
-            _documentId = null;
+            LoadedDocument = null;
             _pageCount = 0;
         }
 
         private async Task<int> LoadDocumentAsync(PdfRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_documentId == request.Id)
-                return _pageCount;
 
-            _documentId = null;
+            if (LoadedDocument == request.Document)
+                return _pageCount;
 
             var bytes = request.Bytes;
             var header = request.FilePath is string path
@@ -182,21 +186,26 @@ namespace PDFtoImage.Parallel.Internals
 
             _pageCount = await ExchangeAsync(header, async token =>
             {
-                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(token, 1024 * 1024).ConfigureAwait(false));
+                // Only a sent load command replaces the previous document.
+                LoadedDocument = null;
+
+                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(WorkerProtocol.MaximumControlMessageLength, token).ConfigureAwait(false));
 
                 WorkerProtocol.ThrowIfError(reader);
 
                 var count = reader.ReadInt32();
 
                 CheckEnd(reader);
+
                 if (count < 0)
                     throw new InvalidDataException("The worker returned an invalid page count.");
+
                 request.Limits.CheckPageCount(count);
 
                 return count;
             }, cancellationToken, bytes).ConfigureAwait(false);
 
-            _documentId = request.Id;
+            LoadedDocument = request.Document;
             _documentLoadCount++;
             request.MarkLoaded();
 
@@ -210,7 +219,7 @@ namespace PDFtoImage.Parallel.Internals
                 writer.Write(page);
             }), async token =>
             {
-                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(token, 1024 * 1024).ConfigureAwait(false));
+                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(WorkerProtocol.MaximumControlMessageLength, token).ConfigureAwait(false));
 
                 WorkerProtocol.ThrowIfError(reader);
 
@@ -224,8 +233,9 @@ namespace PDFtoImage.Parallel.Internals
         internal Task<IReadOnlyList<SizeF>> GetPageSizesAsync(int pageCount, CancellationToken cancellationToken) =>
             ExchangeAsync([(byte)WorkerCommand.GetPageSizes], async token =>
             {
-                var maxLength = (int)Math.Min(WorkerProtocol.MaximumMessageLength, Math.Max(1024 * 1024, 1L + sizeof(int) + (long)pageCount * 2 * sizeof(float)));
-                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(token, maxLength).ConfigureAwait(false));
+                var responseLength = 1L + sizeof(int) + (long)pageCount * 2 * sizeof(float);
+                var maxLength = (int)Math.Clamp(responseLength, WorkerProtocol.MaximumControlMessageLength, WorkerProtocol.MaximumMessageLength);
+                using var reader = WorkerProtocol.CreateReader(await ReadResponseAsync(maxLength, token).ConfigureAwait(false));
 
                 WorkerProtocol.ThrowIfError(reader);
 
@@ -268,7 +278,7 @@ namespace PDFtoImage.Parallel.Internals
                 {
                     var (response, offset) = await ExchangeAsync(request, async token =>
                     {
-                        var payload = await ReadResponseAsync(token, 1024 * 1024).ConfigureAwait(false);
+                        var payload = await ReadResponseAsync(WorkerProtocol.MaximumControlMessageLength, token).ConfigureAwait(false);
                         using var reader = WorkerProtocol.CreateReader(payload);
 
                         WorkerProtocol.ThrowIfError(reader);
@@ -320,25 +330,8 @@ namespace PDFtoImage.Parallel.Internals
 
                 var request = ImageRequest(WorkerCommand.EncodePage, page, options, file?.Path, format, quality);
 
-                var (bytes, length, pixels) = await ExchangeAsync(request, async token =>
-                {
-                    var response = await ReadResponseAsync(token, file != null ? 1024 * 1024 : WorkerProtocol.MaximumMessageLength).ConfigureAwait(false);
-                    using var reader = WorkerProtocol.CreateReader(response);
-
-                    WorkerProtocol.ThrowIfError(reader);
-
-                    var pixels = reader.ReadInt64();
-                    var length = reader.ReadInt64();
-                    var offset = (int)reader.BaseStream.Position;
-
-                    if (pixels <= 0 || length <= 0 ||
-                        (file == null ? length != response.Length - offset : offset != response.Length))
-                        throw new InvalidDataException("The worker returned invalid encoded image metadata.");
-
-                    ReadOnlyMemory<byte> bytes = file == null ? response.AsMemory(offset) : default;
-
-                    return (bytes, length, pixels);
-                }, cancellationToken).ConfigureAwait(false);
+                var (bytes, length, pixels) = await ExchangeAsync(request,
+                    token => WorkerProtocol.ReadEncodedImageAsync(_stream, file == null, token), cancellationToken).ConfigureAwait(false);
 
                 if (file != null)
                 {
@@ -386,11 +379,13 @@ namespace PDFtoImage.Parallel.Internals
             writer.Write((byte)command);
             writer.Write(page);
             WorkerProtocol.WriteNullableString(writer, path);
+
             if (command == WorkerCommand.EncodePage)
             {
                 writer.Write((int)format);
                 writer.Write(quality);
             }
+
             WorkerProtocol.WriteRenderOptions(writer, options);
         });
 
@@ -399,6 +394,7 @@ namespace PDFtoImage.Parallel.Internals
         {
             cancellationToken.ThrowIfCancellationRequested();
             _synchronized = false;
+
             try
             {
                 await WorkerProtocol.WriteMessageAsync(_stream, request, suffix, cancellationToken).ConfigureAwait(false);
@@ -430,8 +426,8 @@ namespace PDFtoImage.Parallel.Internals
                 "The PDF conversion worker connection failed.", null, cause, error);
         }
 
-        private async Task<byte[]> ReadResponseAsync(CancellationToken token, int maximumLength) =>
-            await WorkerProtocol.ReadMessageAsync(_stream, token, maximumLength).ConfigureAwait(false)
+        private async Task<byte[]> ReadResponseAsync(int maximumLength, CancellationToken token) =>
+            await WorkerProtocol.ReadMessageAsync(_stream, maximumLength, token).ConfigureAwait(false)
                 ?? throw new EndOfStreamException("The PDF conversion worker closed its IPC connection unexpectedly.");
 
         private static void CheckEnd(BinaryReader reader)
@@ -458,10 +454,13 @@ namespace PDFtoImage.Parallel.Internals
             {
                 if (error != null)
                     cleanup.Insert(0, error);
+
                 if (cleanup.Count == 1)
                     ExceptionDispatchInfo.Throw(cleanup[0]);
+
                 throw new AggregateException("PDF worker cleanup failed.", cleanup);
             }
+
             if (error != null)
                 ExceptionDispatchInfo.Throw(error);
         }
@@ -507,7 +506,7 @@ namespace PDFtoImage.Parallel.Internals
 
         internal static async Task ReadHelloAsync(Stream stream, CancellationToken cancellationToken)
         {
-            var helloMessage = await WorkerProtocol.ReadMessageAsync(stream, cancellationToken, 1 + sizeof(int)).ConfigureAwait(false)
+            var helloMessage = await WorkerProtocol.ReadMessageAsync(stream, 1 + sizeof(int), cancellationToken).ConfigureAwait(false)
                 ?? throw new EndOfStreamException("The PDF conversion worker exited during startup.");
             using var helloReader = WorkerProtocol.CreateReader(helloMessage);
 

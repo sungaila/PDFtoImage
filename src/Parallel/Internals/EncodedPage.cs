@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,10 +12,48 @@ namespace PDFtoImage.Parallel.Internals
 
         internal long Pixels { get; } = pixels;
 
-        internal Task CopyToAsync(Stream destination, CancellationToken cancellationToken) =>
-            file != null
-                ? file.Stream.CopyToAsync(destination, cancellationToken)
-                : destination.WriteAsync(bytes, cancellationToken).AsTask();
+        internal async Task CopyToAsync(Stream destination, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (file == null)
+            {
+                await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                return;
+            }
+
+            var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(Length, 64 * 1024));
+
+            try
+            {
+                for (var remaining = Length; remaining > 0;)
+                {
+                    var chunk = buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length));
+
+                    // Copy exactly the verified length. Keep destination exceptions intact.
+                    try
+                    {
+                        await file.Stream.ReadExactlyAsync(chunk, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        throw ParallelConversionException.FromError(ParallelConversionError.TemporaryStorageFailed,
+                            "Could not read the temporary image file.", exception);
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await destination.WriteAsync(chunk, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    remaining -= chunk.Length;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+        }
 
         public void Dispose() => file?.Dispose();
     }

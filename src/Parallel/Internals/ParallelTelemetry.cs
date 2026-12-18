@@ -11,6 +11,9 @@ namespace PDFtoImage.Parallel.Internals
     {
         private const string Name = "PDFtoImage.Parallel";
         private const string Prefix = "pdftoimage.parallel.";
+        private const string WorkerUnit = "{worker}";
+        private const string OutcomeTag = "pdftoimage.outcome";
+
         private static readonly ActivitySource Activities = new(Name);
         private static readonly ParallelTelemetry Shared = new(new Meter(Name));
         private static readonly ConditionalWeakTable<Meter, Lazy<ParallelTelemetry>> FactoryMeters = new();
@@ -23,17 +26,18 @@ namespace PDFtoImage.Parallel.Internals
         private readonly Histogram<double> _queueDuration;
         private readonly Histogram<double> _startupDuration;
         private readonly Histogram<double> _operationDuration;
+
         private int _idle;
         private int _busy;
         private int _queued;
 
         private ParallelTelemetry(Meter meter)
         {
-            meter.CreateObservableGauge(Prefix + "workers.idle", () => Volatile.Read(ref _idle), "{worker}");
-            meter.CreateObservableGauge(Prefix + "workers.busy", () => Volatile.Read(ref _busy), "{worker}");
+            meter.CreateObservableGauge(Prefix + "workers.idle", () => Volatile.Read(ref _idle), WorkerUnit);
+            meter.CreateObservableGauge(Prefix + "workers.busy", () => Volatile.Read(ref _busy), WorkerUnit);
             meter.CreateObservableGauge(Prefix + "jobs.queued", () => Volatile.Read(ref _queued), "{job}");
-            _starts = meter.CreateCounter<long>(Prefix + "workers.starts", "{worker}");
-            _stops = meter.CreateCounter<long>(Prefix + "workers.stops", "{worker}");
+            _starts = meter.CreateCounter<long>(Prefix + "workers.starts", WorkerUnit);
+            _stops = meter.CreateCounter<long>(Prefix + "workers.stops", WorkerUnit);
             _results = meter.CreateCounter<long>(Prefix + "jobs.completed", "{job}");
             _outputPixels = meter.CreateCounter<long>(Prefix + "output.pixels", "{pixel}");
             _outputBytes = meter.CreateCounter<long>(Prefix + "output.bytes", "By");
@@ -73,13 +77,17 @@ namespace PDFtoImage.Parallel.Internals
         {
             if (activity == null)
                 return;
+
             try
             {
-                activity.SetTag("pdftoimage.outcome", outcome);
+                activity.SetTag(OutcomeTag, outcome);
+
                 if (error is { } category)
                     activity.SetTag("pdftoimage.error", category.ToString());
+
                 if (outcome is "failed" or "timeout")
                     activity.SetStatus(ActivityStatusCode.Error);
+
                 activity.Stop();
             }
             catch (Exception)
@@ -90,7 +98,7 @@ namespace PDFtoImage.Parallel.Internals
 
         internal void WorkerStarted(TimeSpan elapsed, string outcome)
         {
-            var tag = new KeyValuePair<string, object?>("pdftoimage.outcome", outcome);
+            var tag = new KeyValuePair<string, object?>(OutcomeTag, outcome);
 
             try
             {
@@ -119,7 +127,7 @@ namespace PDFtoImage.Parallel.Internals
         {
             try
             {
-                _queueDuration.Record(elapsed.TotalSeconds, new KeyValuePair<string, object?>("pdftoimage.outcome", outcome));
+                _queueDuration.Record(elapsed.TotalSeconds, new KeyValuePair<string, object?>(OutcomeTag, outcome));
             }
             catch (Exception)
             {
@@ -134,11 +142,12 @@ namespace PDFtoImage.Parallel.Internals
             {
                 { "pdftoimage.operation", operation },
                 { "pdftoimage.transfer_mode", Mode(mode) },
-                { "pdftoimage.outcome", outcome }
+                { OutcomeTag, outcome }
             };
 
             if (error is { } category)
                 tags.Add("pdftoimage.error", category.ToString());
+
             try
             {
                 _results.Add(1, tags);

@@ -1,6 +1,5 @@
 using SkiaSharp;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -37,12 +36,11 @@ namespace PDFtoImage.Parallel.Internals
             }
         }
 
+        // All slot transitions and queue operations run under this lock. IPC runs outside it.
         private readonly Lock _gate = new();
         private readonly List<Slot> _workers = [];
-        protected readonly ConcurrentStack<Slot> _available = new();
-        protected readonly SemaphoreSlim _slots;
+        protected readonly List<Slot> _available = [];
         private readonly SortedSet<Waiter> _waiting = [];
-        private readonly SemaphoreSlim _documentCleanup = new(1, 1);
         private readonly CancellationTokenSource _shutdown = new();
         private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -78,7 +76,6 @@ namespace PDFtoImage.Parallel.Internals
             options ??= new ProcessorOptions();
             WorkerCount = workerCount;
             EffectiveCapacity = Math.Min(workerCount, maxParallelism ?? workerCount);
-            _slots = new SemaphoreSlim(workerCount, workerCount);
             _transferMode = transferMode;
             _tempDirectory = tempDirectory ?? System.IO.Path.GetTempPath();
             _startupTimeout = options.WorkerStartupTimeout;
@@ -93,7 +90,7 @@ namespace PDFtoImage.Parallel.Internals
         }
 
         protected virtual Task<WorkerConnection> StartWorkerAsync(CancellationToken cancellationToken) =>
-            WorkerConnection.StartAsync(cancellationToken, _startupTimeout, _clock);
+            WorkerConnection.StartAsync(_startupTimeout, _clock, WorkerProcessLauncher.Start, cancellationToken);
 
         protected virtual void StopWorkers() { }
 
@@ -223,7 +220,7 @@ namespace PDFtoImage.Parallel.Internals
                     }
                     finally
                     {
-                        ReturnSlot(slot, workerOperation: true);
+                        await ReturnWorkerAsync(slot).ConfigureAwait(false);
                     }
                 }
             }
@@ -238,48 +235,38 @@ namespace PDFtoImage.Parallel.Internals
             if (!request.HasLoadedDocument)
                 return;
 
+            List<Slot>? matching = null;
+
             lock (_gate)
             {
                 if (_disposed)
                     return;
+
+                request.Document.Released = true;
+
+                // Reserve only the workers that hold this document. Other requests can
+                // finish their own unloads while these workers are responding.
+                for (var index = _available.Count - 1; index >= 0; index--)
+                {
+                    var slot = _available[index];
+
+                    if (slot.Worker?.LoadedDocument != request.Document)
+                        continue;
+
+                    _available.RemoveAt(index);
+                    (matching ??= []).Add(slot);
+                }
+
+                if (matching == null)
+                    return;
+
                 _activeOperations++;
+                PublishStateLocked();
             }
 
             try
             {
-                // Cleanup temporarily reserves idle workers. Serialize scans so an idle worker
-                // temporarily reserved by another cleanup is visible to the next scan.
-                await _documentCleanup.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    var idle = new List<Slot>();
-
-                    lock (_gate)
-                    {
-                        if (_disposed)
-                            return;
-
-                        var count = _available.Count;
-
-                        for (var index = 0; index < count && _slots.Wait(0); index++)
-                        {
-                            if (_available.TryPop(out var slot))
-                                idle.Add(slot);
-                            else
-                            {
-                                _slots.Release();
-                                break;
-                            }
-                        }
-                        PublishStateLocked();
-                    }
-
-                    await Task.WhenAll(idle.Select(slot => ReleaseDocumentFromIdleSlotAsync(slot, request))).ConfigureAwait(false);
-                }
-                finally
-                {
-                    _documentCleanup.Release();
-                }
+                await Task.WhenAll(matching.Select(slot => ReleaseDocumentFromIdleSlotAsync(slot, request.Id))).ConfigureAwait(false);
             }
             finally
             {
@@ -297,7 +284,7 @@ namespace PDFtoImage.Parallel.Internals
             long? started = null;
             long pixels = 0;
             long bytes = 0;
-            string outcome = "failed";
+            var outcome = "success";
             ParallelConversionError? category = null;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
             var activity = ParallelTelemetry.StartActivity(operation, _transferMode);
@@ -323,6 +310,7 @@ namespace PDFtoImage.Parallel.Internals
                         (result as IDisposable)?.Dispose();
                         token.ThrowIfCancellationRequested();
                     }
+
                     if (result is SKBitmap bitmap)
                     {
                         pixels = (long)bitmap.Width * bitmap.Height;
@@ -334,8 +322,6 @@ namespace PDFtoImage.Parallel.Internals
                         bytes = encoded.Length;
                     }
 
-                    outcome = "success";
-
                     return result;
                 }
                 catch (OperationCanceledException exception) when (!cancellation.IsCancellationRequested && deadline?.IsCancellationRequested == true)
@@ -346,8 +332,8 @@ namespace PDFtoImage.Parallel.Internals
             catch (Exception failure)
             {
                 category = (failure as ParallelConversionException)?.Error;
-                outcome = failure is OperationCanceledException ? "cancelled" :
-                    category == ParallelConversionError.Timeout ? "timeout" : "failed";
+                outcome = FailureOutcome(failure);
+
                 if (slot != null && worker is { IsReusable: false })
                 {
                     try
@@ -366,17 +352,25 @@ namespace PDFtoImage.Parallel.Internals
                 try
                 {
                     if (slot != null)
-                        ReturnSlot(slot, workerOperation: true);
+                        await ReturnWorkerAsync(slot).ConfigureAwait(false);
                 }
                 finally
                 {
                     EndOperation();
                 }
+
                 ParallelTelemetry.FinishActivity(activity, outcome, category);
                 _telemetry.JobFinished(operation, _transferMode, outcome, category,
                     started is long timestamp ? _clock.GetElapsedTime(timestamp) : null, pixels, bytes);
             }
         }
+
+        private static string FailureOutcome(Exception exception) => exception switch
+        {
+            OperationCanceledException => "cancelled",
+            ParallelConversionException { Error: ParallelConversionError.Timeout } => "timeout",
+            _ => "failed"
+        };
 
         private async Task<Slot> AcquireAsync(int priority, CancellationToken cancellationToken)
         {
@@ -389,6 +383,7 @@ namespace PDFtoImage.Parallel.Internals
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_disposed, typeof(ParallelPdfProcessor));
+
                 if (_waiting.Count == 0 && TryReserveSlotLocked() is { } immediate)
                 {
                     PublishStateLocked();
@@ -412,6 +407,7 @@ namespace PDFtoImage.Parallel.Internals
             using (waiter.Token.UnsafeRegister(static (state, _) =>
             {
                 var (pool, job) = ((WorkerPool, Waiter))state!;
+
                 pool.CancelWaiter(job);
             }, (this, waiter)))
             {
@@ -473,42 +469,29 @@ namespace PDFtoImage.Parallel.Internals
 
         private Slot? TryReserveSlotLocked(HashSet<Slot>? warmed = null)
         {
-            if (_leased >= EffectiveCapacity || !_slots.Wait(0))
+            if (_leased >= EffectiveCapacity)
                 return null;
 
             Slot? chosen = null;
 
-            if (warmed != null)
+            for (var index = _available.Count - 1; index >= 0; index--)
             {
-                var skipped = new Stack<Slot>();
+                var slot = _available[index];
 
-                while (_available.TryPop(out var slot))
-                {
-                    if (!warmed.Contains(slot))
-                    {
-                        chosen = slot;
-                        break;
-                    }
-                    skipped.Push(slot);
-                }
+                if (warmed != null && warmed.Contains(slot))
+                    continue;
 
-                while (skipped.TryPop(out var slot))
-                    _available.Push(slot);
-
-                if (chosen == null && _workers.Count >= WorkerCount)
-                {
-                    _slots.Release();
-
-                    return null;
-                }
-            }
-            else
-            {
-                _available.TryPop(out chosen);
+                chosen = slot;
+                _available.RemoveAt(index);
+                break;
             }
 
             if (chosen == null)
             {
+                // Slots being unloaded or retired still count towards the process limit.
+                if (_workers.Count >= WorkerCount)
+                    return null;
+
                 chosen = new Slot();
                 _workers.Add(chosen);
             }
@@ -538,12 +521,13 @@ namespace PDFtoImage.Parallel.Internals
                 DiscardWorker(slot, previous, previous.HasExited ? "crashed" : "recycled");
 
             var startedAt = _clock.GetTimestamp();
-            var outcome = "failed";
+            var outcome = "success";
             WorkerConnection? started = null;
 
             try
             {
                 started = await StartWorkerAsync(cancellationToken).ConfigureAwait(false);
+
                 lock (_gate)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -551,7 +535,6 @@ namespace PDFtoImage.Parallel.Internals
                     slot.Worker = started;
                     slot.StartedAt = _clock.GetTimestamp();
                     slot.Starting = false;
-                    outcome = "success";
                     PublishStateLocked();
                 }
 
@@ -559,8 +542,8 @@ namespace PDFtoImage.Parallel.Internals
             }
             catch (Exception exception)
             {
-                outcome = exception is OperationCanceledException ? "cancelled" :
-                    exception is ParallelConversionException { Error: ParallelConversionError.Timeout } ? "timeout" : "failed";
+                outcome = FailureOutcome(exception);
+
                 try
                 {
                     started?.Dispose();
@@ -604,24 +587,19 @@ namespace PDFtoImage.Parallel.Internals
                 if (_disposed)
                     return;
 
-                var keep = new Stack<Slot>();
-
-                while (_available.TryPop(out var slot))
+                for (var index = _available.Count - 1; index >= 0; index--)
                 {
-                    if (slot.Worker is { } worker && HasExpired(slot) && _slots.Wait(0))
-                    {
-                        slot.Worker = null;
-                        expired.Add((slot, worker));
-                        _activeOperations++;
-                    }
-                    else
-                    {
-                        keep.Push(slot);
-                    }
+                    var slot = _available[index];
+
+                    if (slot.Worker is not { } worker || !HasExpired(slot))
+                        continue;
+
+                    _available.RemoveAt(index);
+                    slot.Worker = null;
+                    expired.Add((slot, worker));
+                    _activeOperations++;
                 }
 
-                while (keep.TryPop(out var slot))
-                    _available.Push(slot);
                 PublishStateLocked();
             }
 
@@ -639,7 +617,7 @@ namespace PDFtoImage.Parallel.Internals
                 }
                 finally
                 {
-                    ReturnSlot(slot, workerOperation: false);
+                    ReturnIdleSlot(slot);
                     EndOperation();
                 }
             }
@@ -660,7 +638,7 @@ namespace PDFtoImage.Parallel.Internals
             if (_retirementTimer == null || _disposed)
                 return;
 
-            var next = TimeSpan.MaxValue;
+            TimeSpan? next = null;
 
             foreach (var slot in _available)
             {
@@ -669,27 +647,44 @@ namespace PDFtoImage.Parallel.Internals
 
                 var remaining = _workerLifetime!.Value - _clock.GetElapsedTime(slot.StartedAt);
 
-                if (remaining < next)
+                if (next == null || remaining < next)
                     next = remaining;
             }
-            // System timers accept at most uint.MaxValue - 1 milliseconds in one interval.
-            var maximum = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
-            _retirementTimer.Change(next == TimeSpan.MaxValue ? Timeout.InfiniteTimeSpan
-                : next <= TimeSpan.Zero ? TimeSpan.Zero : next > maximum ? maximum : next, Timeout.InfiniteTimeSpan);
+            var dueTime = next is TimeSpan delay
+                ? TimeSpan.FromTicks(Math.Clamp(delay.Ticks, 0, ProcessorOptions.MaximumTimerDuration.Ticks))
+                : Timeout.InfiniteTimeSpan;
+
+            _retirementTimer.Change(dueTime, Timeout.InfiniteTimeSpan);
         }
 
-        private void ReturnSlot(Slot slot, bool workerOperation)
+        private Task ReturnWorkerAsync(Slot slot)
+        {
+            Guid? pendingUnload = null;
+
+            lock (_gate)
+            {
+                slot.Starting = false;
+                _leased--;
+
+                // A new job can be cancelled after acquiring the slot but before replacing
+                // the previous PDF. Its owner may have released it while the slot was busy.
+                if (slot.Worker?.LoadedDocument is { Released: true } document)
+                    pendingUnload = document.Id;
+                else
+                    _available.Add(slot);
+
+                PumpLocked();
+            }
+
+            return pendingUnload is Guid id ? ReleaseDocumentFromIdleSlotAsync(slot, id) : Task.CompletedTask;
+        }
+
+        private void ReturnIdleSlot(Slot slot)
         {
             lock (_gate)
             {
-                if (workerOperation)
-                {
-                    slot.Starting = false;
-                    _leased--;
-                }
-                _available.Push(slot);
-                _slots.Release();
+                _available.Add(slot);
                 PumpLocked();
             }
         }
@@ -745,11 +740,11 @@ namespace PDFtoImage.Parallel.Internals
             await _drained.Task.ConfigureAwait(false);
         }
 
-        private async Task ReleaseDocumentFromIdleSlotAsync(Slot slot, PdfRequest request)
+        private async Task ReleaseDocumentFromIdleSlotAsync(Slot slot, Guid documentId)
         {
             try
             {
-                if (slot.Worker is not { } worker || worker.DocumentId != request.Id)
+                if (slot.Worker is not { } worker || worker.DocumentId != documentId)
                     return;
 
                 try
@@ -757,7 +752,7 @@ namespace PDFtoImage.Parallel.Internals
                     using var deadline = _renderTimeout is TimeSpan timeout ? new CancellationTokenSource(timeout, _clock) : null;
                     using var cancellation = deadline != null ? CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, deadline.Token) : null;
 
-                    await worker.UnloadDocumentAsync(request.Id, cancellation?.Token ?? _shutdown.Token).ConfigureAwait(false);
+                    await worker.UnloadDocumentAsync(documentId, cancellation?.Token ?? _shutdown.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
                 {
@@ -770,7 +765,7 @@ namespace PDFtoImage.Parallel.Internals
             }
             finally
             {
-                ReturnSlot(slot, workerOperation: false);
+                ReturnIdleSlot(slot);
             }
         }
 
@@ -803,8 +798,6 @@ namespace PDFtoImage.Parallel.Internals
             TryCleanup(DisposeResources, errors);
             if (_retirementTimer != null)
                 TryCleanup(_retirementTimer.Dispose, errors);
-            TryCleanup(_slots.Dispose, errors);
-            TryCleanup(_documentCleanup.Dispose, errors);
             TryCleanup(_shutdown.Dispose, errors);
 
             if (errors.Count == 0)

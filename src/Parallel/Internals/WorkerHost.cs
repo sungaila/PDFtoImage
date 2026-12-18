@@ -66,6 +66,7 @@ namespace PDFtoImage.Parallel.Internals
                                     {
                                         if (length < 0 || length != message.Length - reader.BaseStream.Position)
                                             throw new InvalidDataException("The PDF request has an invalid payload length.");
+
                                         limits.CheckPdfLength(length);
                                         pdf = new MemoryStream(message, (int)reader.BaseStream.Position, length, false);
                                     }
@@ -106,9 +107,11 @@ namespace PDFtoImage.Parallel.Internals
 
                                     if (sizes.Count > maximumCount)
                                         throw ConversionLimits.Exceeded("page sizes in one response", maximumCount);
+
                                     response = Success(writer =>
                                     {
                                         writer.Write(sizes.Count);
+
                                         foreach (var pageSize in sizes)
                                         {
                                             writer.Write(pageSize.Width);

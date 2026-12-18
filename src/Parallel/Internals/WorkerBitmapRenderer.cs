@@ -22,6 +22,7 @@ namespace PDFtoImage.Parallel.Internals
             }
 
             var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: true);
+
             try
             {
                 beginResponse();
@@ -45,6 +46,7 @@ namespace PDFtoImage.Parallel.Internals
             };
 
             var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: false);
+
             try
             {
                 using var pixmap = new SKPixmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul), pixels, stride);
@@ -102,6 +104,7 @@ namespace PDFtoImage.Parallel.Internals
 
                     if (ipcBitmap)
                         WorkerProtocol.ValidateIpcBitmapLength(length);
+
                     pixels = Marshal.AllocHGlobal(length);
 
                     return (pixels, stride);
@@ -145,6 +148,8 @@ namespace PDFtoImage.Parallel.Internals
                         mapping = MemoryMappedFile.CreateFromFile(file, null, byteCount,
                             MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: true);
                         view = mapping.CreateViewAccessor(0, byteCount, MemoryMappedFileAccess.Write);
+
+                        // PDFium writes directly to this address until document.Render returns.
                         view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
 
                         return ((IntPtr)(pointer + view.PointerOffset), stride);

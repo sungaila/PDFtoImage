@@ -8,7 +8,6 @@ namespace PDFtoImage.Parallel.Internals
 {
     internal static class WorkerLifetime
     {
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2022")]
         internal static void StartWatchdog(SafeFileHandle lifetime)
         {
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,15 +21,11 @@ namespace PDFtoImage.Parallel.Internals
 
                     // The pipe carries no data. EOF, an error, or unexpected data all
                     // mean that the parent no longer owns this worker.
-                    Span<byte> buffer = stackalloc byte[1];
-
-                    stream.Read(buffer);
+                    _ = stream.ReadByte();
                 }
-                catch (IOException)
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException)
                 {
-                }
-                catch (ObjectDisposedException)
-                {
+                    // A broken or closed lifetime pipe also signals that the host is gone.
                 }
                 finally
                 {

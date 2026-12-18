@@ -347,7 +347,7 @@ namespace PDFtoImage.Tests
             var header = WorkerProtocol.CreateEncodedImageHeader(123, maximum, ipc: true);
             using var reader = WorkerProtocol.CreateReader(header);
 
-            Assert.AreEqual(headerSize, header.Length);
+            Assert.HasCount(headerSize, header);
             WorkerProtocol.ThrowIfError(reader);
             Assert.AreEqual(123L, reader.ReadInt64());
             Assert.AreEqual(maximum, reader.ReadInt64());
@@ -357,7 +357,7 @@ namespace PDFtoImage.Tests
                 var error = Assert.ThrowsExactly<ParallelConversionException>(() => WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: true));
 
                 Assert.AreEqual(ParallelConversionError.ResourceLimitExceeded, error.Error);
-                Assert.AreEqual(headerSize, WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: false).Length);
+                Assert.HasCount(headerSize, WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: false));
             }
 
             foreach (var length in new[] { 0, -1 })
@@ -389,6 +389,38 @@ namespace PDFtoImage.Tests
             {
                 directory.Delete();
             }
+        }
+
+        [TestMethod]
+        [DataRow(true, 1L, 3L)]
+        [DataRow(true, 0L, 4L)]
+        [DataRow(false, 1L, 4L)]
+        public async Task InvalidEncodedMetadataIsRejectedBeforeReadingImageBytes(bool ipc, long pixels, long length)
+        {
+            using var frame = new MemoryStream(WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write(1 + 2 * sizeof(long) + 4);
+                writer.Write((byte)WorkerResponse.Success);
+                writer.Write(pixels);
+                writer.Write(length);
+            }));
+
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                WorkerProtocol.ReadEncodedImageAsync(frame, ipc, TestContext!.CancellationToken));
+            Assert.AreEqual(frame.Length, frame.Position);
+        }
+
+        [TestMethod]
+        public async Task EncodedResponseRejectsOversizedErrorFramesBeforeReadingTheBody()
+        {
+            using var frame = new MemoryStream(WorkerProtocol.CreateMessage(writer =>
+            {
+                writer.Write(WorkerProtocol.MaximumControlMessageLength + 1);
+                writer.Write((byte)WorkerResponse.Error);
+            }));
+
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+                WorkerProtocol.ReadEncodedImageAsync(frame, true, TestContext!.CancellationToken));
         }
 
         [TestMethod]

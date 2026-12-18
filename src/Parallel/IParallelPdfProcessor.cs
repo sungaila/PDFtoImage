@@ -9,7 +9,10 @@ using System.Threading.Tasks;
 namespace PDFtoImage.Parallel
 {
     /// <summary>Renders PDF pages with isolated worker processes.</summary>
-    // These overloads mirror the existing preview API, whose page selectors have distinct types.
+    /// <remarks>
+    /// Higher integer priorities take the next free slot first. Equal priorities run in queue order.
+    /// Running jobs keep their slots. A steady stream of higher priorities can delay lower priorities indefinitely.
+    /// </remarks>
     public interface IParallelPdfProcessor : IDisposable, IAsyncDisposable
     {
         /// <summary>Renders a single page.</summary>
@@ -21,6 +24,12 @@ namespace PDFtoImage.Parallel
         /// <param name="cancellationToken">Cancels reading or rendering the request.</param>
         Task<SKBitmap> ToImageAsync(Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default);
 
+        // The required leading integer separates these overloads from the existing stream-first API.
+#pragma warning disable RS0026
+        /// <summary>Renders one page with the specified <see cref="RequestPriority"/> value.</summary>
+        Task<SKBitmap> ToImageAsync(int priority, Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
+            priority == 0 ? ToImageAsync(pdfStream, page, leaveOpen, password, options, cancellationToken) : throw new NotSupportedException("This processor implementation does not support request priorities.");
+
         /// <summary>Renders every page.</summary>
         IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default);
 
@@ -29,12 +38,6 @@ namespace PDFtoImage.Parallel
 
         /// <summary>Renders selected pages in the requested order.</summary>
         IAsyncEnumerable<SKBitmap> ToImagesAsync(Stream pdfStream, IEnumerable<int> pages, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default);
-
-        // The required leading integer separates these overloads from the existing stream-first API.
-#pragma warning disable RS0026
-        /// <summary>Renders one page with the specified <see cref="RequestPriority"/> value.</summary>
-        Task<SKBitmap> ToImageAsync(int priority, Stream pdfStream, Index page = default, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>
-            priority == 0 ? ToImageAsync(pdfStream, page, leaveOpen, password, options, cancellationToken) : throw new NotSupportedException("This processor implementation does not support request priorities.");
 
         /// <summary>Renders every page with the specified <see cref="RequestPriority"/> value.</summary>
         IAsyncEnumerable<SKBitmap> ToImagesAsync(int priority, Stream pdfStream, bool leaveOpen = false, string? password = null, RenderOptions options = default, CancellationToken cancellationToken = default) =>

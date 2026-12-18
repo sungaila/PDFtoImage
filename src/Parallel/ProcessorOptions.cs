@@ -8,6 +8,8 @@ namespace PDFtoImage.Parallel
     public sealed record ProcessorOptions
     {
         internal static readonly TimeSpan DefaultWorkerStartupTimeout = TimeSpan.FromSeconds(30);
+        internal static readonly TimeSpan MaximumTimerDuration = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
         /// <summary>
         /// Maximum number of worker processes kept by the pool. Workers start on demand.
         /// A positive value is required; <see langword="null"/> uses <see cref="System.Environment.ProcessorCount"/>.
@@ -65,9 +67,9 @@ namespace PDFtoImage.Parallel
         public TimeSpan? MaxWorkerLifetime { get; init; }
 
         /// <summary>
-        /// How PDFs and raw bitmap pixels are exchanged with workers. The default
-        /// <see cref="ProcessorTransferMode.Ipc"/> buffers both through local IPC pipes;
-        /// <see cref="ProcessorTransferMode.MemoryMappedFile"/> uses temporary PDF files and file-backed bitmap mappings.
+        /// How PDFs and images are exchanged with workers. The default
+        /// <see cref="ProcessorTransferMode.Ipc"/> transfers data through local pipes.
+        /// <see cref="ProcessorTransferMode.MemoryMappedFile"/> uses files and file-backed bitmap mappings.
         /// </summary>
         public ProcessorTransferMode TransferMode { get; init; }
 
@@ -82,7 +84,7 @@ namespace PDFtoImage.Parallel
         public bool ReuseFileStream { get; init; } = true;
 
         /// <summary>
-        /// Directory for temporary PDF and bitmap files in <see cref="ProcessorTransferMode.MemoryMappedFile"/> mode only.
+        /// Directory for temporary PDFs, raw bitmaps and encoded images in <see cref="ProcessorTransferMode.MemoryMappedFile"/> mode.
         /// <see langword="null"/> uses <see cref="System.IO.Path.GetTempPath()"/>. A specified directory is resolved
         /// to an absolute path and created when the processor is constructed. Temporary files are deleted by the host
         /// when their requests finish or are cancelled; the directory itself is retained. On a multi-user host,

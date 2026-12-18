@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +9,8 @@ namespace PDFtoImage.Parallel.Internals
 {
     internal static class PdfInputReader
     {
+        private const int BufferSize = 81920;
+
         internal static FileStream? TryOpenSourceFile(FileStream source)
         {
             if (!source.CanRead || !source.CanSeek)
@@ -19,28 +22,19 @@ namespace PDFtoImage.Parallel.Internals
             {
                 readable = new FileStream(source.Name, FileMode.Open, FileAccess.Read,
                     FileShare.Read, BufferSize, FileOptions.RandomAccess);
+
                 if (readable.Length == source.Length)
                     return readable;
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ObjectDisposedException)
             {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
-            catch (NotSupportedException)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
+                // Reopening is optional. Fall back to copying from the caller's stream.
             }
 
             readable?.Dispose();
 
             return null;
         }
-
-        private const int BufferSize = 81920;
 
         private static async ValueTask<int> ReadChunkAsync(Stream input, Memory<byte> buffer, CancellationToken cancellationToken)
         {
@@ -83,6 +77,7 @@ namespace PDFtoImage.Parallel.Internals
 
                         if (read == 0)
                             throw new EndOfStreamException();
+
                         offset += read;
                     }
 
@@ -217,23 +212,24 @@ namespace PDFtoImage.Parallel.Internals
             catch (Exception exception)
             {
                 failure = exception;
-                throw;
             }
-            finally
-            {
-                try
-                {
-                    await output.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    var cleanup = TemporaryStorageFailure(exception);
 
-                    if (failure != null)
-                        throw new AggregateException("Temporary PDF write and cleanup failed.", failure, cleanup);
-                    throw cleanup;
-                }
+            try
+            {
+                await output.DisposeAsync().ConfigureAwait(false);
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                var cleanup = TemporaryStorageFailure(exception);
+
+                if (failure != null)
+                    throw new AggregateException("Temporary PDF write and cleanup failed.", failure, cleanup);
+
+                throw cleanup;
+            }
+
+            if (failure != null)
+                ExceptionDispatchInfo.Throw(failure);
         }
 
         private static async Task CopyPdfAsync(Stream input, FileStream output, long? limit, CancellationToken cancellationToken)

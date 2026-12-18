@@ -227,37 +227,6 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public async Task ReleaseDocumentDoesNotWaitForBusySlot()
-        {
-            await using var pool = new WorkerPool(1);
-            var request = new PdfRequest(Pdf, null);
-            await pool.GetPageCountAsync(request, TestContext!.CancellationToken);
-
-            var poolType = typeof(WorkerPool);
-            var slots = (SemaphoreSlim)poolType.GetField("_slots", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(pool)!;
-            var available = poolType.GetField("_available", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(pool)!;
-            var tryPop = available.GetType().GetMethod("TryPop")!;
-            var push = available.GetType().GetMethod("Push")!;
-            object?[] arguments = [null];
-            Assert.IsTrue((bool)tryPop.Invoke(available, arguments)!);
-            Assert.IsTrue(slots.Wait(0, TestContext.CancellationToken));
-
-            try
-            {
-                await pool.ReleaseDocumentAsync(request);
-                Assert.Contains(request.Id, pool.WorkerDocumentIds, "Cleanup must not wait for a worker that another request already owns.");
-            }
-            finally
-            {
-                push.Invoke(available, [arguments[0]]);
-                slots.Release();
-            }
-
-            await pool.ReleaseDocumentAsync(request);
-            Assert.IsTrue(pool.WorkerDocumentIds.All(id => id == null));
-        }
-
-        [TestMethod]
         public async Task StartupConnectionWithoutHelloHonorsCancellation()
         {
             var pipeName = "PDFtoImage.Tests." + Guid.NewGuid().ToString("N");
@@ -512,6 +481,23 @@ namespace PDFtoImage.Tests
 
             Assert.HasCount(4, results);
             Assert.IsTrue(results.All(result => result.IsDisposed));
+        }
+
+        [TestMethod]
+        public async Task SchedulerDisposesLateResultWhenCancellationWinsDuringRender()
+        {
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext!.CancellationToken);
+            var pending = new TaskCompletionSource<DisposableResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new DisposableResult();
+            var pages = OrderedScheduler.RunAsync([0], 1, (_, _) => pending.Task, cancel.Token);
+            await using var iterator = pages.GetAsyncEnumerator(TestContext.CancellationToken);
+            var moveNext = iterator.MoveNextAsync().AsTask();
+
+            Assert.IsFalse(moveNext.IsCompleted);
+            cancel.Cancel();
+            pending.SetResult(result);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => moveNext);
+            Assert.IsTrue(result.IsDisposed);
         }
 
         [TestMethod]

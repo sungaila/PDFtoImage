@@ -80,9 +80,9 @@ Pass a `ProcessorOptions` instance to the processor constructor. The settings ap
 | --- | --- | --- |
 | `WorkerCount` | `null` | Maximum number of worker processes in the pool. `null` uses `Environment.ProcessorCount`. An explicit value must be positive. |
 | `SlotCount` | `null` | Optional cap on simultaneous worker operations, including document loading and page rendering. An explicit value must be positive. `null` leaves `WorkerCount` as the limit. |
-| `TransferMode` | `ProcessorTransferMode.Ipc` | Transfers PDFs and raw bitmap pixels through local pipes. Use `ProcessorTransferMode.MemoryMappedFile` for file-backed PDF input and bitmap transfer. |
+| `TransferMode` | `ProcessorTransferMode.Ipc` | Transfers PDFs, raw pixels and encoded images through local pipes. Use `ProcessorTransferMode.MemoryMappedFile` for file-backed transfers. |
 | `ReuseFileStream` | `true` | In `MemoryMappedFile` mode, reuse an eligible `FileStream` by reopening its path at offset zero. If the file cannot be reopened for reading, copy the input to a temporary PDF. |
-| `TempDirectory` | `null` | Directory for temporary PDFs and bitmap files in `MemoryMappedFile` mode. `null` uses `Path.GetTempPath()`. A configured path is resolved to an absolute path and created when the processor is constructed. |
+| `TempDirectory` | `null` | Directory for temporary PDFs, raw bitmaps and encoded images in `MemoryMappedFile` mode. `null` uses `Path.GetTempPath()`. A configured path is resolved to an absolute path and created when the processor is constructed. |
 | `MaxPdfBytes` | `null` | Maximum PDF input size in bytes across both transfer modes, including reused files. |
 | `MaxPageCount` | `null` | Maximum number of pages in the input PDF, including pages outside the selection. |
 | `MaxRenderPixels` | `null` | Maximum final width × height in pixels per page. |
@@ -115,7 +115,7 @@ Workers start on demand, so a first conversion can take longer. An application c
 
 A configured `MaxWorkerLifetime` retires idle workers when they expire, or busy workers after their current job. The pool starts replacements on demand. A worker runs PDFium operations one at a time. With several workers, pages from different requests or from the same request can render in parallel. `WorkerCount = 1` provides process isolation with serialized rendering. A worker can reuse a loaded document for page jobs within one request. Other workers can load their own copies, and separate conversion calls are independent even when they refer to the same file.
 
-The maximum number of simultaneous worker operations is the smaller of the resolved `WorkerCount` and `SlotCount`, or just the resolved worker count when `SlotCount` is `null`. That limit applies across all requests sharing the processor. Each page enumeration schedules ahead by up to twice that effective limit, bounded by the number of requested pages and by `MaxParallelismPerDocument` if set. Results are yielded in the requested order. A slow page can keep later finished bitmaps waiting.
+The maximum number of simultaneous worker operations is the smaller of the resolved `WorkerCount` and `SlotCount`, or just the resolved worker count when `SlotCount` is `null`. That limit applies across all requests sharing the processor. Document unloading runs independently of the render queue. A worker unloading a PDF still counts toward `WorkerCount`. Each page enumeration schedules ahead by up to twice that effective limit, bounded by the number of requested pages and by `MaxParallelismPerDocument` if set. Results are yielded in the requested order. A slow page can keep later finished bitmaps waiting.
 
 Higher integer request priorities are dispatched first when a worker slot becomes free. Equal priorities are served in arrival order. `RequestPriority` supplies example values and requests without an explicit priority use `0`. Running jobs keep their slots. Under sustained higher-priority load, lower-priority jobs may wait indefinitely.
 
@@ -159,9 +159,9 @@ For multiple pages, choose a response format that represents separate images. A 
 
 Worker processes isolate PDFium crashes from the host. They run under the host application's identity and privileges. For publicly supplied PDFs, give the service limited privileges and use an OS or container sandbox if the deployment requires a security boundary.
 
-Set `TempDirectory` to a private, writable directory outside any publicly served path when files can contain sensitive data. The processor generates unique names for its temporary PDFs and raw bitmap files. On Unix it requests permissions `0600` for files and `0700` for newly created directories, subject to the process umask. Existing directory permissions and Windows ACLs are unchanged. The application is responsible for securing the directory and its parents against access or modification by other users.
+Set `TempDirectory` to a private, writable directory outside any publicly served path when files can contain sensitive data. The processor generates unique names for temporary PDFs, raw bitmaps and encoded images. On Unix it requests permissions `0600` for files and `0700` for newly created directories, subject to the process umask. Existing directory permissions and Windows ACLs are unchanged. The application is responsible for securing the directory and its parents against access or modification by other users.
 
-A reused `FileStream` is reopened by path. Keep the original file in a protected location, and keep it available and unchanged until the request or page enumeration finishes. The library leaves that source file in place. Allow disk capacity for staged PDFs and temporary raw bitmaps across concurrent requests. The processor attempts to clean up its temporary files during request cleanup and disposal. A forced process exit can leave files behind, so account for stale files in the service's storage policy.
+A reused `FileStream` is reopened by path. Keep the original file in a protected location, and keep it available and unchanged until the request or page enumeration finishes. The library leaves that source file in place. Allow disk capacity for staged PDFs, raw bitmaps and encoded images across concurrent requests. The processor attempts to clean up its temporary files during request cleanup and disposal. A forced process exit can leave files behind, so account for stale files in the service's storage policy.
 
 ### Handle cancellation, worker errors, and shutdown
 

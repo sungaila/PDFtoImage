@@ -46,11 +46,7 @@ namespace PDFtoImage.Parallel.Internals
 
             try
             {
-                if (OperatingSystem.IsWindowsVersionAtLeast(10))
-                {
-                    start.KillOnParentExit = true;
-                }
-                else if (OperatingSystem.IsLinux())
+                if (OperatingSystem.IsWindowsVersionAtLeast(10) || OperatingSystem.IsLinux())
                 {
                     start.KillOnParentExit = true;
                 }

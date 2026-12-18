@@ -28,7 +28,7 @@ namespace PDFtoImage.Tests
             internal int Starts;
             internal int? ReturnedSlots { get; private set; }
 
-            protected override void DisposeResources() => ReturnedSlots = _slots.CurrentCount;
+            protected override void DisposeResources() => ReturnedSlots = _available.Count;
 
             protected override Task<WorkerConnection> StartWorkerAsync(CancellationToken cancellationToken) =>
                 start(Interlocked.Increment(ref Starts), cancellationToken);
@@ -47,6 +47,23 @@ namespace PDFtoImage.Tests
         }
 
         private sealed class SlowReadWorker(Stream stream) : WorkerConnection(stream);
+
+        private sealed class PausedLoadWorker(Stream stream) : WorkerConnection(stream)
+        {
+            internal TaskCompletionSource Reserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            internal override async Task<T> ExecuteAsync<T>(PdfRequest request,
+                Func<int, CancellationToken, Task<T>> execute, CancellationToken cancellationToken)
+            {
+                if (DocumentId != null && DocumentId != request.Id)
+                {
+                    Reserved.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+
+                return await base.ExecuteAsync(request, execute, cancellationToken);
+            }
+        }
 
         private sealed class BlockedResponse(byte[]? initialResponse = null) : MemoryStream
         {
@@ -173,7 +190,7 @@ namespace PDFtoImage.Tests
 
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-            var startup = WorkerConnection.StartAsync(caller.Token, TimeSpan.FromSeconds(30), clock, Start);
+            var startup = WorkerConnection.StartAsync(TimeSpan.FromSeconds(30), clock, Start, caller.Token);
             using var connection = client;
 
             Assert.IsNotNull(connection);
@@ -239,7 +256,7 @@ namespace PDFtoImage.Tests
             poolField.SetValue(processor, pool);
 
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            await using var pages = processor.ToImagesAsync(new MemoryStream([0]), cancellationToken: cancel.Token).GetAsyncEnumerator();
+            await using var pages = processor.ToImagesAsync(new MemoryStream([0])).GetAsyncEnumerator(cancel.Token);
             var first = pages.MoveNextAsync().AsTask();
             try
             {
@@ -322,17 +339,100 @@ namespace PDFtoImage.Tests
             Assert.AreEqual(2, pool.Starts);
         }
 
+        private static byte[] LoadResponse() => WorkerProtocol.CreateMessage(writer =>
+        {
+            writer.Write(1 + sizeof(int));
+            writer.Write((byte)WorkerResponse.Success);
+            writer.Write(3);
+        });
+
+        [TestMethod]
+        public async Task BlockedUnloadDoesNotDelayAnotherDocumentOnADifferentWorker()
+        {
+            var clock = new Clock();
+            using var slow = new BlockedResponse(LoadResponse());
+            using var fast = new BlockedResponse([.. LoadResponse(), .. BitConverter.GetBytes(1), (byte)WorkerResponse.Success]);
+            var options = new ProcessorOptions { WorkerCount = 2, RenderTimeout = TimeSpan.FromSeconds(30) };
+            await using var pool = new TestPool(options, clock, (attempt, _) =>
+                Task.FromResult<WorkerConnection>(new SlowReadWorker(attempt == 1 ? slow : fast)));
+            using var first = Request(1);
+            using var second = Request(2);
+
+            Assert.AreEqual(3, await pool.GetPageCountAsync(first, Token));
+
+            var cleanup = pool.ReleaseDocumentAsync(first);
+
+            await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+            try
+            {
+                Assert.AreEqual(3, await pool.GetPageCountAsync(second, Token));
+                await pool.ReleaseDocumentAsync(second).WaitAsync(TimeSpan.FromSeconds(2), Token);
+                Assert.IsFalse(cleanup.IsCompleted);
+                Assert.Contains(first.Id, pool.WorkerDocumentIds);
+                Assert.DoesNotContain(second.Id, pool.WorkerDocumentIds);
+            }
+            finally
+            {
+                clock.Advance(TimeSpan.FromSeconds(30));
+                await cleanup.WaitAsync(TimeSpan.FromSeconds(5), Token);
+            }
+
+            Assert.HasCount(1, pool.WorkerDocumentIds);
+            Assert.IsNull(pool.WorkerDocumentIds.Single());
+        }
+
+        [TestMethod]
+        public async Task CancellationBeforeLoadingTheNextDocumentReleasesThePreviousOne()
+        {
+            using var stream = new BlockedResponse([.. LoadResponse(), .. BitConverter.GetBytes(1), (byte)WorkerResponse.Success]);
+            var worker = new PausedLoadWorker(stream);
+            await using var pool = new TestPool(new ProcessorOptions(), new Clock(), (_, _) => Task.FromResult<WorkerConnection>(worker));
+            using var first = Request(1);
+            using var second = Request(2);
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+
+            Assert.AreEqual(3, await pool.GetPageCountAsync(first, Token));
+
+            var next = pool.GetPageCountAsync(second, cancel.Token);
+
+            await worker.Reserved.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+            await pool.ReleaseDocumentAsync(first).WaitAsync(TimeSpan.FromSeconds(2), Token);
+            cancel.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => next.WaitAsync(TimeSpan.FromSeconds(5), Token));
+            Assert.IsNull(worker.DocumentId);
+            Assert.IsTrue(worker.IsReusable);
+            Assert.AreEqual(1, pool.Starts);
+        }
+
+        [TestMethod]
+        public async Task ReleaseDocumentDoesNotWaitForBusySlot()
+        {
+            using var stream = new BlockedResponse(LoadResponse());
+            await using var pool = new TestPool(new ProcessorOptions(), new Clock(), (_, _) =>
+                Task.FromResult<WorkerConnection>(new SlowReadWorker(stream)));
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            using var request = Request();
+            var active = pool.GetPageSizeAsync(request, 0, 0, cancel.Token);
+
+            await stream.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+            try
+            {
+                await pool.ReleaseDocumentAsync(request).WaitAsync(TimeSpan.FromSeconds(2), Token);
+                Assert.Contains(request.Id, pool.WorkerDocumentIds);
+                Assert.IsFalse(active.IsCompleted);
+            }
+            finally
+            {
+                cancel.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => active);
+            }
+        }
+
         [TestMethod]
         public async Task SeparateUnloadDeadlineDiscardsOnlyTheUnresponsiveWorker()
         {
             var clock = new Clock();
-            var load = WorkerProtocol.CreateMessage(writer =>
-            {
-                writer.Write(1 + sizeof(int));
-                writer.Write((byte)WorkerResponse.Success);
-                writer.Write(3);
-            });
-            using var stream = new BlockedResponse(load);
+            using var stream = new BlockedResponse(LoadResponse());
             var worker = new SlowReadWorker(stream);
             var options = new ProcessorOptions { RenderTimeout = TimeSpan.FromSeconds(1) };
             await using var pool = new TestPool(options, clock, (attempt, _) =>
@@ -394,14 +494,14 @@ namespace PDFtoImage.Tests
                 {
                     Assert.AreEqual(3, await job.WaitAsync(TimeSpan.FromSeconds(5), Token));
                 }
-                catch (OperationCanceledException) when (shutdown || job == queued)
+                catch (OperationCanceledException) when (job.IsCanceled && (shutdown || job == queued))
                 {
-                    Assert.IsTrue(job.IsCanceled);
+                    // Shutdown can cancel either job. Caller cancellation only targets the queued job.
                 }
-                catch (ParallelConversionException error) when (job == queued)
+                catch (ParallelConversionException error) when (job == queued &&
+                    error.Error == ParallelConversionError.Timeout && error.TimeoutPhase == ParallelTimeoutPhase.Queue)
                 {
-                    Assert.AreEqual(ParallelConversionError.Timeout, error.Error);
-                    Assert.AreEqual(ParallelTimeoutPhase.Queue, error.TimeoutPhase);
+                    // The queue deadline may have expired before the slot was granted.
                 }
             }
 
@@ -414,6 +514,23 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        public async Task WorkerLifetimeCanSpanMultipleTimerIntervals()
+        {
+            var clock = new Clock();
+            var worker = new FakeWorker();
+            var lifetime = TimeSpan.FromDays(60);
+            var options = new ProcessorOptions { WorkerCount = 1, MaxWorkerLifetime = lifetime };
+            await using var pool = new TestPool(options, clock, (_, _) => Task.FromResult<WorkerConnection>(worker));
+
+            await pool.WarmupAsync(Token);
+            clock.Advance(ProcessorOptions.MaximumTimerDuration);
+            Assert.IsFalse(worker.IsDisposed);
+            clock.Advance(lifetime - ProcessorOptions.MaximumTimerDuration);
+            Assert.IsTrue(worker.IsDisposed);
+            Assert.AreEqual(1, pool.Starts);
+        }
+
+        [TestMethod]
         public async Task WarmupCompletesWhenTheFirstWorkerExpiresDuringTheNextStart()
         {
             var clock = new Clock();
@@ -422,7 +539,7 @@ namespace PDFtoImage.Tests
             var options = new ProcessorOptions { WorkerCount = 2, MaxWorkerLifetime = TimeSpan.FromSeconds(1) };
             await using var pool = new TestPool(options, clock, (attempt, _) =>
             {
-                Assert.IsTrue(attempt <= 2, "Warmup tried to refill a slot that already completed its handshake.");
+                Assert.IsLessThanOrEqualTo(2, attempt, "Warmup tried to refill a slot that already completed its handshake.");
                 clock.Advance(TimeSpan.FromSeconds(2));
 
                 return Task.FromResult<WorkerConnection>(attempt == 1 ? first : second);
@@ -602,6 +719,41 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        public async Task FailingMetricListenerCannotInterruptJobsOrWorkerCleanup()
+        {
+            using var factory = new MeterFactory();
+            using var listener = new MeterListener();
+            var meter = factory.Create(new MeterOptions("PDFtoImage.Parallel"));
+            var events = new ConcurrentQueue<string>();
+
+            listener.InstrumentPublished = (instrument, current) =>
+            {
+                if (instrument.Meter == meter)
+                    current.EnableMeasurementEvents(instrument);
+            };
+            listener.SetMeasurementEventCallback<long>((instrument, _, _, _) =>
+            {
+                events.Enqueue(instrument.Name);
+                throw new InvalidOperationException("The listener failed.");
+            });
+            listener.Start();
+
+            var worker = new FakeWorker();
+            await using var pool = new TestPool(new ProcessorOptions(), new Clock(),
+                (_, _) => Task.FromResult<WorkerConnection>(worker), ParallelTelemetry.For(factory));
+
+            Assert.AreEqual(3, await pool.GetPageCountAsync(Request(), Token));
+            Assert.AreEqual(3, await pool.GetPageCountAsync(Request(2), Token));
+            await pool.DisposeAsync();
+
+            Assert.IsTrue(worker.IsDisposed);
+            Assert.AreEqual(1, pool.Starts);
+            Assert.Contains("pdftoimage.parallel.workers.starts", events);
+            Assert.Contains("pdftoimage.parallel.jobs.completed", events);
+            Assert.Contains("pdftoimage.parallel.workers.stops", events);
+        }
+
+        [TestMethod]
         public async Task MetricsAndTracesReportWorkAndTimeoutWithoutInputData()
         {
             var clock = new Clock();
@@ -701,7 +853,7 @@ namespace PDFtoImage.Tests
             Assert.Contains(activity => activity.Status == ActivityStatusCode.Error &&
                 Equals(activity.GetTagItem("pdftoimage.error"), nameof(ParallelConversionError.Timeout)), traces);
             Assert.Contains(activity => Equals(activity.GetTagItem("pdftoimage.outcome"), "cancelled"), traces);
-            Assert.IsFalse(traces.SelectMany(activity => activity.TagObjects).Any(tag => Equals(tag.Value, "private-password")));
+            Assert.DoesNotContain(tag => Equals(tag.Value, "private-password"), traces.SelectMany(activity => activity.TagObjects));
         }
     }
 }

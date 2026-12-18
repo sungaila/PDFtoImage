@@ -8,6 +8,14 @@ namespace PDFtoImage.Parallel.Internals
     // The same request is shared by all page jobs of one async enumeration.
     internal sealed class PdfRequest : IDisposable
     {
+        // Workers only need the document identity and release flag. Keeping the request
+        // itself alive would also retain its PDF bytes, password and file handle.
+        internal sealed class DocumentState
+        {
+            internal Guid Id { get; } = Guid.NewGuid();
+            internal bool Released { get; set; }
+        }
+
         private readonly FileStream? _lifetime;
 
         private readonly Action<PdfRequest>? _onDispose;
@@ -40,7 +48,9 @@ namespace PDFtoImage.Parallel.Internals
             Limits = limits;
         }
 
-        internal Guid Id { get; } = Guid.NewGuid();
+        internal DocumentState Document { get; } = new();
+
+        internal Guid Id => Document.Id;
 
         internal byte[]? Bytes { get; }
 

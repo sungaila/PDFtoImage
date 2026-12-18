@@ -6,7 +6,6 @@ using System.Diagnostics.Metrics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
@@ -65,23 +64,19 @@ namespace PDFtoImage.Parallel
         internal ParallelPdfProcessor(ProcessorOptions options, IMeterFactory? meterFactory, TimeProvider timeProvider)
         {
             ArgumentNullException.ThrowIfNull(options);
+            ValidateLimit(options.WorkerCount, nameof(options.WorkerCount));
+            ValidateLimit(options.SlotCount, nameof(options.SlotCount));
             ValidateLimit(options.MaxPdfBytes, nameof(options.MaxPdfBytes));
             ValidateLimit(options.MaxPageCount, nameof(options.MaxPageCount));
             ValidateLimit(options.MaxRenderPixels, nameof(options.MaxRenderPixels));
             ValidateLimit(options.MaxBitmapBytes, nameof(options.MaxBitmapBytes));
             ValidateLimit(options.MaxParallelismPerDocument, nameof(options.MaxParallelismPerDocument));
-            ValidateTimeout(options.WorkerStartupTimeout, nameof(options.WorkerStartupTimeout));
-            ValidateTimeout(options.QueueTimeout, nameof(options.QueueTimeout));
-            ValidateTimeout(options.RenderTimeout, nameof(options.RenderTimeout));
-            if (options.MaxWorkerLifetime <= TimeSpan.Zero)
-                throw new ArgumentOutOfRangeException(nameof(options.MaxWorkerLifetime));
+            ValidateDuration(options.WorkerStartupTimeout, nameof(options.WorkerStartupTimeout));
+            ValidateDuration(options.QueueTimeout, nameof(options.QueueTimeout));
+            ValidateDuration(options.RenderTimeout, nameof(options.RenderTimeout));
+            ValidateDuration(options.MaxWorkerLifetime, nameof(options.MaxWorkerLifetime), TimeSpan.MaxValue);
 
             var count = options.WorkerCount ?? Environment.ProcessorCount;
-
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count, nameof(options.WorkerCount));
-
-            if (options.SlotCount is int maximum)
-                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum, nameof(options.SlotCount));
 
             if (!Enum.IsDefined(options.TransferMode))
                 throw new ArgumentOutOfRangeException(nameof(options.TransferMode));
@@ -106,16 +101,16 @@ namespace PDFtoImage.Parallel
             _pool = new WorkerPool(count, options.SlotCount, options.TransferMode, _tempDirectory, options, timeProvider, ParallelTelemetry.For(meterFactory));
         }
 
-        private static void ValidateLimit<T>(T? value, string name) where T : struct, INumberBase<T>
+        private static void ValidateLimit(long? value, string name)
         {
-            if (value is T limit)
-                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit, name);
+            if (value <= 0)
+                throw new ArgumentOutOfRangeException(name, value, "The limit must be positive.");
         }
 
-        private static void ValidateTimeout(TimeSpan? value, string name)
+        private static void ValidateDuration(TimeSpan? value, string name, TimeSpan? maximum = null)
         {
-            if (value is TimeSpan timeout && (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1))
-                throw new ArgumentOutOfRangeException(name);
+            if (value <= TimeSpan.Zero || value > (maximum ?? ProcessorOptions.MaximumTimerDuration))
+                throw new ArgumentOutOfRangeException(name, value, "The duration must be positive and within the supported range.");
         }
 
         internal int[] WorkerProcessIds => _pool.WorkerProcessIds;
@@ -282,6 +277,7 @@ namespace PDFtoImage.Parallel
                 throw new ArgumentException("PNG does not accept a quality setting.", nameof(encodingOptions));
 
             var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
+
             using (request)
             {
                 var quality = encodingOptions?.Quality ?? 100;
@@ -297,6 +293,7 @@ namespace PDFtoImage.Parallel
                     DisposeAfterFailure(encoded, failure);
                     throw;
                 }
+
                 encoded.Dispose();
             }
         }
@@ -305,7 +302,9 @@ namespace PDFtoImage.Parallel
             Func<PdfRequest, CancellationToken, Task<T>> run, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(pdfStream);
+
             var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
+
             using (request)
                 return await RunOnDocumentAsync(pdf, run, request.Token).ConfigureAwait(false);
         }
@@ -343,6 +342,9 @@ namespace PDFtoImage.Parallel
                 failure = CombineCleanupFailure(failure, cleanup);
             }
 
+            if (failure == null && cancellationToken.IsCancellationRequested)
+                failure = new OperationCanceledException(cancellationToken);
+
             if (failure != null)
             {
                 DisposeAfterFailure(result as IDisposable, failure);
@@ -375,13 +377,24 @@ namespace PDFtoImage.Parallel
 
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                selection = PageSelection.FromPages(global::PDFtoImage.Conversion.SnapshotPages(pages, cancellationToken));
+                using var request = BeginRequest(cancellationToken);
+
+                selection = PageSelection.FromPages(global::PDFtoImage.Conversion.SnapshotPages(pages, request.Token));
             }
-            catch
+            catch (Exception failure)
             {
                 if (!leaveOpen)
-                    await pdfStream.DisposeAsync().ConfigureAwait(false);
+                {
+                    try
+                    {
+                        await pdfStream.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception cleanup)
+                    {
+                        throw CombineCleanupFailure(failure, cleanup);
+                    }
+                }
+
                 throw;
             }
 
@@ -396,7 +409,6 @@ namespace PDFtoImage.Parallel
             CancellationTokenSource enumerationCancellation;
 
             var (initialRequest, openedPdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
-
             using var pdf = openedPdf;
 
             using (var request = initialRequest)
@@ -468,6 +480,7 @@ namespace PDFtoImage.Parallel
                 {
                     request?.Dispose();
                 }
+
                 ExceptionDispatchInfo.Throw(failure);
             }
 
@@ -484,6 +497,7 @@ namespace PDFtoImage.Parallel
             {
                 _pool.ThrowIfDisposed();
                 cancellationToken.ThrowIfCancellationRequested();
+
                 if (_transferMode == ProcessorTransferMode.MemoryMappedFile)
                 {
                     if (_reuseFileStream && pdfStream is FileStream source && PdfInputReader.TryOpenSourceFile(source) is FileStream readable)
@@ -496,6 +510,7 @@ namespace PDFtoImage.Parallel
                     }
 
                     var (path, lifetime) = await PdfInputReader.WriteTempFileAsync(pdfStream, _tempDirectory, cancellationToken, _limits.MaxPdfBytes).ConfigureAwait(false);
+
                     result = new PdfRequest(path, lifetime, password, ReleaseFileRequest, deleteOnClose: OperatingSystem.IsWindows(), limits: _limits);
                     RegisterFileRequest(result);
 
@@ -509,9 +524,9 @@ namespace PDFtoImage.Parallel
 
                 return result;
             }
-            catch
+            catch (Exception failure)
             {
-                result?.Dispose();
+                DisposeAfterFailure(result, failure);
                 throw;
             }
         }
