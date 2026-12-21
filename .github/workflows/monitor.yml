@@ -15,6 +15,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  MONITOR_KIND: ${{ inputs.kind }}
+
 jobs:
   resolve:
     runs-on: windows-latest
@@ -27,7 +30,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: monitoring
       - id: versions
-        run: node monitoring/resolve.mjs ${{ inputs.kind }}
+        run: node monitoring/resolve.mjs "$env:MONITOR_KIND"
 
   measure:
     needs: resolve
@@ -57,7 +60,7 @@ jobs:
       - name: Run measurements
         env:
           MONITOR_PLAN: ${{ needs.resolve.outputs.plan }}
-        run: node monitoring/${{ inputs.kind }}.mjs history
+        run: ${{ inputs.kind == 'canary' && 'node monitoring/canary.mjs' || 'node monitoring/benchmark.mjs' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -87,7 +90,7 @@ jobs:
           merge-multiple: true
           path: reports
       - id: archive
-        run: node monitoring/publish.mjs ${{ inputs.kind }} history reports
+        run: node monitoring/publish.mjs "$env:MONITOR_KIND"
       - name: Publish results and README graphic
         working-directory: history
         shell: bash
@@ -96,12 +99,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- .
           if ! git diff --cached --quiet; then
-            git commit -m "Archive ${{ inputs.kind }} run ${{ github.run_id }}-${{ github.run_attempt }}"
-            git push origin HEAD:refs/heads/${{ inputs.kind }}-data
+            git commit -m "Archive ${MONITOR_KIND} run ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            git push origin "HEAD:refs/heads/${MONITOR_KIND}-data"
           fi
       - name: Evaluate the complete run
         if: steps.archive.outputs.status != 'green' || needs.measure.result != 'success'
+        env:
+          ARCHIVE_STATUS: ${{ steps.archive.outputs.status }}
         shell: bash
         run: |
-          echo "::error::${{ inputs.kind }} returned ${{ steps.archive.outputs.status }}. See the archived results and job logs."
+          echo "::error::${MONITOR_KIND} returned ${ARCHIVE_STATUS}. See the archived results and job logs."
           exit 1

@@ -27,6 +27,16 @@ function combinations(current, previous) {
     return variants;
 }
 
+function benchmarkScenarios(row) {
+    const scenarios = ['pages', 'jpeg'];
+    const { Parallel } = row.versions;
+    if (!Parallel) return scenarios;
+    scenarios.push('cold');
+    if (row.label === 'master' || Number.parseInt(Parallel, 10) >= 2) scenarios.push('warm');
+    else row.unavailable = 'WarmupAsync requires PDFtoImage.Parallel 2 or later';
+    return scenarios;
+}
+
 function prepare(runtime) {
     const current = {
         Core: available(plan.versions.PDFtoImage),
@@ -34,24 +44,18 @@ function prepare(runtime) {
         Pdfium: available(plan.versions['bblanchon.PDFium.' + platform])
     };
     if (runtime.patch) current.Parallel = available(plan.versions['PDFtoImage.Parallel']);
+    const sourceParallel = runtime.patch ? 'source' : undefined;
     const previous = index.baselines?.[platform]?.[runtime.tfm];
     const jobs = [];
     for (const [label, versions] of Object.entries(combinations(current, previous))) {
         const row = { label, versions, runtime, measurements: {} };
         report.rows.push(row);
         try {
-            const source = label === 'master';
-            const requested = source ? { ...versions, Core: undefined, Parallel: runtime.patch ? 'source' : undefined } : versions;
+            const requested = label === 'master' ? { ...versions, Core: undefined, Parallel: sourceParallel } : versions;
             const { cwd, graph, resolved } = build('Benchmark', runtime, requested);
             row.graph = graph;
             row.versions = resolved;
-            const scenarios = ['pages', 'jpeg'];
-            if (resolved.Parallel) {
-                scenarios.push('cold');
-                if (source || parseInt(resolved.Parallel) >= 2) scenarios.push('warm');
-                else row.unavailable = 'WarmupAsync requires PDFtoImage.Parallel 2 or later';
-            }
-            for (const scenario of scenarios) {
+            for (const scenario of benchmarkScenarios(row)) {
                 const metric = { samples: [] };
                 row.measurements[scenario] = metric;
                 jobs.push({ scenario, cwd, metric, runtime });
@@ -69,9 +73,10 @@ function measure({ scenario, cwd, metric, runtime }) {
         const exe = platform === 'Win32' ? 'Benchmark.exe' : 'Benchmark';
         const line = execute(join(cwd, exe), [fixture, scenario], cwd).split('\n').at(-1);
         const [tag, ms, warmup, version, pid] = line.split(' ');
-        if (tag !== 'sample' || !(Number(ms) > 0) || (runtime.patch && version !== runtime.patch))
+        const duration = Number(ms);
+        if (tag !== 'sample' || !Number.isFinite(duration) || duration <= 0 || (runtime.patch && version !== runtime.patch))
             throw new Error('Invalid sample or runtime: ' + line);
-        metric.samples.push({ ms: Number(ms), warmup: Number(warmup), version, pid });
+        metric.samples.push({ ms: duration, warmup: Number(warmup), version, pid });
     } catch (error) {
         metric.error = error.message;
     }
@@ -113,8 +118,9 @@ function compare(row, reference) {
     if (!row.graph || !reference?.graph) return;
     const names = new Set([...Object.keys(row.graph), ...Object.keys(reference.graph)]);
     const changes = new Set([...names].filter(n => row.graph[n] !== reference.graph[n]).map(component));
-    const change = row.label === 'master' ? 'Source' :
-        changes.size === 1 ? [...changes][0] : 'Combined';
+    let change = 'Combined';
+    if (row.label === 'master') change = 'Source';
+    else if (changes.size === 1) [change] = changes;
     for (const [scenario, metric] of Object.entries(row.measurements)) {
         // A change to Parallel cannot explain a change in a serial workload.
         if (change === 'Parallel' && ['pages', 'jpeg'].includes(scenario)) continue;
@@ -124,8 +130,8 @@ function compare(row, reference) {
         metric.reference = reference.label;
         metric.change = change;
         const noise = Math.max(0.05 * baseline.ms, 3 * (metric.mad + baseline.mad));
-        metric.trend = Math.abs(metric.ms - baseline.ms) <= noise ? 'within noise' :
-            metric.delta > 0 ? 'slower' : 'faster';
+        const direction = metric.delta > 0 ? 'slower' : 'faster';
+        metric.trend = Math.abs(metric.ms - baseline.ms) <= noise ? 'within noise' : direction;
     }
 }
 

@@ -8,7 +8,8 @@ export const read = path => JSON.parse(readFileSync(path, 'utf8'));
 export const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 export const platform = { win32: 'Win32', linux: 'Linux', darwin: 'macOS' }[process.platform];
 export const plan = process.env.MONITOR_PLAN ? JSON.parse(process.env.MONITOR_PLAN) : read('monitoring/obj/plan.json');
-export const history = process.argv[2];
+if (plan.kind !== 'canary' && plan.kind !== 'benchmark') throw new Error('Unknown monitoring workflow');
+export const history = 'history';
 export const index = existsSync(history + '/index.json') ? read(history + '/index.json') : { runs: [] };
 export const runtimeList = [...plan.runtimes];
 if (platform === 'Win32') runtimeList.push({ tfm: 'net481' });
@@ -56,11 +57,12 @@ export function build(name, runtime, versions, restoreOnly = false) {
     console.log(args.join(' '));
     execute('dotnet', args);
     const assets = read(project + '/obj/project.assets.json');
-    const graph = {};
-    for (const key of Object.keys(assets.libraries)) {
-        const [id, version] = key.split('/');
-        graph[id] = version;
-    }
+    const graph = Object.fromEntries(Object.keys(assets.libraries).map(key => key.split('/')));
+    const resolved = resolvePackages(graph, assets, versions);
+    return { graph, resolved, assets, cwd: resolve(project, 'bin/Release', folder, runtime.tfm) };
+}
+
+function resolvePackages(graph, assets, versions) {
     const resolved = {
         Core: graph.PDFtoImage, Parallel: graph['PDFtoImage.Parallel'],
         Skia: graph.SkiaSharp, Pdfium: graph['bblanchon.PDFium.' + platform]
@@ -75,7 +77,7 @@ export function build(name, runtime, versions, restoreOnly = false) {
         throw new Error('Managed and native SkiaSharp versions differ');
     if (!versions.Source && Object.values(assets.libraries).some(item => item.type === 'project'))
         throw new Error('A package consumer resolved a project reference');
-    return { graph, resolved, assets, cwd: resolve(project, 'bin/Release', folder, runtime.tfm) };
+    return resolved;
 }
 
 export function available(version) {

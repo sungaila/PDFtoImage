@@ -12,7 +12,7 @@ function Invoke-CanarySuite([string] $Name, [string] $Filter) {
     if ($code -notin 0, 2) { throw "$Name test host failed with exit code $code" }
     [xml] $trx = Get-Content -Raw -LiteralPath $file
     $results = @($trx.TestRun.Results.UnitTestResult)
-    if (!$results[0] -or $results.Count -ne $trx.TestRun.ResultSummary.Counters.total) {
+    if (-not $results[0] -or $results.Count -ne $trx.TestRun.ResultSummary.Counters.total) {
         throw "$Name produced an incomplete test report"
     }
     $failures = @(
@@ -27,7 +27,7 @@ function Invoke-CanarySuite([string] $Name, [string] $Filter) {
             }
         }
     )
-    if ($code -ne 0 -and !$failures.Count) { throw "$Name failed outside a test case" }
+    if ($code -ne 0 -and -not $failures.Count) { throw "$Name failed outside a test case" }
     [ordered]@{
         count = $results.Count
         classes = @($trx.TestRun.TestDefinitions.UnitTest.TestMethod.className | Sort-Object -Unique)

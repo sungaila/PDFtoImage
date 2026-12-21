@@ -1,9 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [kind, directory, source] = process.argv.slice(2);
+const [kind, mode] = process.argv.slice(2);
+if (kind !== 'canary' && kind !== 'benchmark') throw new Error('Unknown monitoring workflow');
+if (mode !== undefined && mode !== 'init') throw new Error('Expected only the optional init mode');
+const directory = 'history';
 const canary = kind === 'canary';
-const statuses = ['green', 'yellow', 'red'];
+const statuses = new Set(['green', 'yellow', 'red']);
 const colors = { green: '#167545', yellow: '#956200', red: '#b52830', waiting: '#526275' };
 
 function read(path) {
@@ -34,7 +37,7 @@ function badge(status, summary) {
 function collect() {
     const platforms = canary ? ['Win32'] : ['Win32', 'Linux', 'macOS'];
     return platforms.map(platform => {
-        const path = join(source, platform + '.json');
+        const path = join('reports', platform + '.json');
         try {
             const report = read(path);
             if (report.platform !== platform || !Array.isArray(report.rows) || !report.rows.length)
@@ -52,12 +55,13 @@ function updateCanary(reports) {
     const tested = read(join(directory, 'tested.json'));
     const rows = reports[0].rows;
     for (const row of rows) {
-        if (!statuses.includes(row.status) || !row.complete) row.status = 'red';
+        if (!statuses.has(row.status) || !row.complete) row.status = 'red';
         if (row.complete && !row.reused) tested[row.key] = row;
     }
     write('tested.json', tested);
-    const status = reports[0].errors.length || rows.some(r => r.status === 'red') ? 'red' :
-        rows.some(r => r.status === 'yellow') ? 'yellow' : 'green';
+    let status = 'green';
+    if (reports[0].errors.length || rows.some(r => r.status === 'red')) status = 'red';
+    else if (rows.some(r => r.status === 'yellow')) status = 'yellow';
     const label = { green: 'passed', yellow: 'bytes differ', red: 'failed' }[status];
     const reused = rows.length && rows.every(r => r.reused);
     return { status, label: label + (reused ? ' · no new combination' : '') };
@@ -76,7 +80,7 @@ function updateBenchmark(reports, index) {
     return { status: complete === 3 ? 'green' : 'red', label: `${complete}/3 platforms` };
 }
 
-if (source === 'init') {
+if (mode === 'init') {
     mkdirSync(directory, { recursive: true });
     if (existsSync(join(directory, 'index.json'))) throw new Error('Already initialized');
     write('index.json', { schema: 1, kind, runs: [] });

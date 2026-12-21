@@ -4,7 +4,10 @@ const platforms = { Win32: 'Windows', Linux: 'Ubuntu', macOS: 'macOS' };
 const modes = { pages: 'Page count', jpeg: 'PDFtoImage', cold: 'Parallel · cold', warm: 'Parallel · warm' };
 const palette = ['#198754', '#3185d3', '#9656ce', '#dc8621', '#c84471', '#288986', '#777db5'];
 const dateTime = value => new Date(value).toLocaleString();
-const format = ms => ms == null ? '—' : ms.toFixed(ms < 10 ? 3 : 1);
+function format(ms) {
+    if (ms == null) return '—';
+    return ms.toFixed(ms < 10 ? 3 : 1);
+}
 const framework = tfm => tfm === 'net481' ? '.NET Framework 4.8.1' : tfm.replace('net', '.NET ');
 let chartLoader;
 
@@ -86,52 +89,69 @@ function canaryView(ui, run, history) {
     };
 }
 
-function benchmarkView(ui, run, history) {
-    options(ui.platform, run.reports.map(r => [r.platform, platforms[r.platform]]));
-    const selected = r => r.reports.find(p => p.platform === ui.platform.value);
-    const report = selected(run);
-    const tfms = [...new Set(report.rows.map(r => r.runtime.tfm))];
-    options(ui.runtime, tfms.map(tfm => [tfm, framework(tfm)]));
-    const rows = report.rows.filter(r => r.runtime.tfm === ui.runtime.value);
-    const scenarios = ui.scenario.value === 'pages' ? ['pages'] :
-        ui.runtime.value === 'net481' ? ['jpeg'] : ['jpeg', 'cold', 'warm'];
-    const context = [report.cpu, report.arch, report.os, report.image, rows[0]?.runtime.patch, run.sha?.slice(0, 8)];
-    ui.context.textContent = context.filter(Boolean).join(' · ');
-    ui.method.textContent = (ui.scenario.value === 'pages' ? 'Time per query over 50 page counts.' :
-        '20 pages at 840 × 1190 px, JPEG quality 85. Speedup is serial time divided by parallel time. Parallel uses two workers. WarmupAsync time is shown separately.') +
-        ' Five fresh processes per measurement. Spread is median absolute deviation. Changes within 5% or three times the combined spread are marked within noise.';
+function formatChange(metric) {
+    if (metric?.delta == null) return '—';
+    const sign = metric.delta > 0 ? '+' : '';
+    return `${sign}${metric.delta.toFixed(1)}% · ${metric.trend} · ${metric.change} vs ${metric.reference}`;
+}
+
+function renderBenchmarkTable(ui, rows, scenarios, revision) {
     tableRow(ui.columns, ['Build', 'Scenario', 'Median (ms)', 'Spread (ms)', 'Warmup (ms)', 'Speedup', 'Same-run change'], 'th');
     for (const row of rows) {
-        const { versions: v, measurements } = row;
+        const { label, measurements } = row;
+        const source = label === 'master' ? revision : row.versions.Core;
         for (const mode of scenarios) {
             const m = measurements[mode];
-            const delta = m?.delta == null ? '—' :
-                `${m.delta > 0 ? '+' : ''}${m.delta.toFixed(1)}% · ${m.trend} · ${m.change} vs ${m.reference}`;
-            const source = row.label === 'master' ? run.sha?.slice(0, 8) : v.Core;
-            tableRow(ui.rows, [row.label + ' ' + source, modes[mode], format(m?.ms), format(m?.mad),
-                mode === 'warm' ? format(m?.warmup) : '—', m?.speedup ? m.speedup.toFixed(2) + '×' : '—', delta]);
+            tableRow(ui.rows, [label + ' ' + source, modes[mode], format(m?.ms), format(m?.mad),
+                mode === 'warm' ? format(m?.warmup) : '—', m?.speedup ? m.speedup.toFixed(2) + '×' : '—', formatChange(m)]);
         }
-        detail(ui.details, row.label + ' · ' + versions(row),
+        detail(ui.details, label + ' · ' + versions(row),
             [row.error, row.unavailable, JSON.stringify({ runtime: row.runtime, measurements, packages: row.graph }, null, 2)].filter(Boolean).join('\n'));
     }
+}
+
+function benchmarkLines(history, report, tfm, scenarios) {
+    const comparableReports = history.map(run => {
+        const earlier = run.reports.find(r => r.platform === report.platform);
+        if (earlier?.suite !== report.suite || earlier?.fixture !== report.fixture || earlier?.arch !== report.arch) return null;
+        return earlier;
+    });
     const lines = [];
     for (const label of ['release', 'master']) {
-        for (const mode of scenarios) {
-            const data = history.map(r => {
-                const earlier = selected(r);
-                if (earlier?.suite !== report.suite || earlier?.fixture !== report.fixture || earlier?.arch !== report.arch) return null;
-                const sample = earlier.rows.find(x => x.label === label && x.runtime.tfm === ui.runtime.value);
-                return sample?.measurements[mode]?.ms ?? null;
-            });
-            const color = palette[scenarios.indexOf(mode) + (label === 'master' ? 3 : 0)];
+        const rows = comparableReports.map(earlier => earlier?.rows.find(r => r.label === label && r.runtime.tfm === tfm));
+        const source = label === 'master';
+        for (const [i, mode] of scenarios.entries()) {
+            const data = rows.map(row => row?.measurements[mode]?.ms ?? null);
+            const color = palette[i + (source ? 3 : 0)];
             lines.push({ label: label + ' · ' + modes[mode], data, borderColor: color,
-                backgroundColor: color, borderDash: label === 'master' ? [6, 4] : [] });
+                backgroundColor: color, borderDash: source ? [6, 4] : [] });
         }
     }
+    return lines;
+}
+
+function benchmarkView(ui, run, history) {
+    options(ui.platform, run.reports.map(r => [r.platform, platforms[r.platform]]));
+    const report = run.reports.find(r => r.platform === ui.platform.value);
+    const tfms = [...new Set(report.rows.map(r => r.runtime.tfm))];
+    options(ui.runtime, tfms.map(tfm => [tfm, framework(tfm)]));
+    const tfm = ui.runtime.value;
+    const rows = report.rows.filter(r => r.runtime.tfm === tfm);
+    const pageCount = ui.scenario.value === 'pages';
+    const jpegScenarios = tfm === 'net481' ? ['jpeg'] : ['jpeg', 'cold', 'warm'];
+    const scenarios = pageCount ? ['pages'] : jpegScenarios;
+    const revision = run.sha?.slice(0, 8);
+    const context = [report.cpu, report.arch, report.os, report.image, rows[0]?.runtime.patch, revision];
+    ui.context.textContent = context.filter(Boolean).join(' · ');
+    ui.method.textContent = (pageCount ? 'Time per query over 50 page counts.' :
+        '20 pages at 840 × 1190 px, JPEG quality 85. Speedup is serial time divided by parallel time. Parallel uses two workers. WarmupAsync time is shown separately.') +
+        ' Five fresh processes per measurement. Spread is median absolute deviation. Changes within 5% or three times the combined spread are marked within noise.';
+    renderBenchmarkTable(ui, rows, scenarios, revision);
     return {
         bars: { labels: rows.map(r => r.label), datasets: scenarios.map((mode, i) => ({
             label: modes[mode], backgroundColor: palette[i], data: rows.map(r => r.measurements[mode]?.ms ?? null)
-        })) }, lines
+        })) },
+        lines: benchmarkLines(history, report, tfm, scenarios)
     };
 }
 
@@ -247,7 +267,7 @@ export function mount(host, kind) {
     host.onchange = draw;
     const theme = new MutationObserver(draw);
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
-    load(false);
+    void load(false);
     return {
         dispose() {
             controller.abort();
