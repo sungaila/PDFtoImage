@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { overview } from './overview.mjs';
 
 const [kind, mode] = process.argv.slice(2);
 if (kind !== 'canary' && kind !== 'benchmark') throw new Error('Unknown monitoring workflow');
@@ -52,8 +53,8 @@ function collect() {
 }
 
 function canaryStatus(results) {
-    if (results.some(status => status === 'red')) return 'red';
-    if (results.some(status => status === 'yellow')) return 'yellow';
+    if (results.includes('red')) return 'red';
+    if (results.includes('yellow')) return 'yellow';
     return 'green';
 }
 
@@ -78,21 +79,24 @@ function updateCanary(reports, current) {
     if (current) write('tested.json', tested);
     const status = canaryStatus(reports.map(report => report.status));
     const label = { green: 'passed', yellow: 'bytes differ', red: 'failed' }[status];
-    const reused = reports.every(report => report.rows.length && report.rows.every(row => row.reused));
-    return { status, label: label + (reused ? ' · no new combination' : '') };
+    return { status, label };
 }
 
 function updateBaselines(report, index, id) {
     const { platform, arch, rows, archiveRows = [] } = report;
-    const releases = (index.baselines ??= {})[platform] ??= {};
+    index.baselines ??= {};
+    index.baselines[platform] ??= {};
+    const releases = index.baselines[platform];
     for (const row of rows) {
         if (row.error) continue;
         const tfm = row.runtime.tfm;
         if (row.label === 'master' && row.sha && arch) {
-            const byArch = (index.masterBaselines ??= {})[platform] ??= {};
-            const masters = byArch[arch] ??= {};
+            index.masterBaselines ??= {};
+            index.masterBaselines[platform] ??= {};
+            const byArch = index.masterBaselines[platform];
+            byArch[arch] ??= {};
             const run = report.runId && report.attempt ? report.runId + '-' + report.attempt : id;
-            masters[tfm] = { sha: row.sha, run };
+            byArch[arch][tfm] = { sha: row.sha, run };
         }
         if (row.label !== 'release') continue;
         // A missing historical source must not prevent a valid package comparison.
@@ -121,7 +125,9 @@ function newerThan(id, other) {
 if (mode === 'init') {
     mkdirSync(directory, { recursive: true });
     if (existsSync(join(directory, 'index.json'))) throw new Error('Already initialized');
-    write('index.json', { schema: 1, kind, runs: [] });
+    const index = { schema: 1, kind, runs: [] };
+    write('index.json', index);
+    write('overview.json', overview(directory, index));
     if (canary) write('tested.json', {});
     badge('waiting', 'awaiting first run');
 } else {
@@ -146,6 +152,7 @@ if (mode === 'init') {
         write('index.json', index);
         if (current) badge(status, label + ' · ' + date.slice(0, 10));
     }
+    write('overview.json', overview(directory, index));
     console.log(kind, run);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'status=' + run.status + '\n');
 }

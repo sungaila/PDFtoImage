@@ -1,3 +1,5 @@
+import { benchmarkSummary, canarySummary, setupPins } from './report-overview.js';
+
 const colors = { green: '#198754', yellow: '#e5a317', red: '#d64550' };
 const states = { green: 'Passed', yellow: 'Bytes differ · identical pixels', red: 'Failed' };
 const platforms = { Win32: 'Windows', Linux: 'Ubuntu', macOS: 'macOS' };
@@ -164,44 +166,7 @@ function chartValue(measurement, memory) {
     return memory ? memoryMiB(measurement) : measurement?.ms ?? null;
 }
 
-function comparableScenario(reference, candidate, mode) {
-    const expected = reference.scenarios?.[mode];
-    const actual = candidate.scenarios?.[mode];
-    if (expected || actual) {
-        return expected && actual && expected.version === actual.version && expected.fixture === actual.fixture &&
-            expected.pages === actual.pages && expected.dpi === actual.dpi && expected.workers === actual.workers &&
-            expected.queries === actual.queries && expected.encoding === actual.encoding &&
-            expected.width === actual.width && expected.height === actual.height && expected.quality === actual.quality &&
-            expected.warmup === actual.warmup && expected.concurrency === actual.concurrency &&
-            expected.format === actual.format && expected.pageIndex === actual.pageIndex;
-    }
-    return reference.suite === candidate.suite && reference.fixture === candidate.fixture;
-}
-
-function benchmarkLines(history, report, tfm, scenarios, memory) {
-    const comparableReports = history.map(run => {
-        const earlier = run.reports.find(r => r.platform === report.platform);
-        if (earlier?.arch !== report.arch) return null;
-        return earlier;
-    });
-    const lines = [];
-    for (const label of ['release', 'master']) {
-        const rows = comparableReports.map(earlier => earlier?.rows.find(r => r.label === label && r.runtime.tfm === tfm));
-        const source = label === 'master';
-        for (const [i, mode] of scenarios.entries()) {
-            const data = rows.map((row, index) => {
-                if (!row || !comparableScenario(report, comparableReports[index], mode)) return null;
-                return chartValue(row.measurements[mode], memory);
-            });
-            const color = palette[i + (source ? 3 : 0)];
-            lines.push({ label: label + ' · ' + modes[mode], data, borderColor: color,
-                backgroundColor: color, borderDash: source ? [6, 4] : [] });
-        }
-    }
-    return lines;
-}
-
-function benchmarkView(ui, run, history) {
+function benchmarkView(ui, run) {
     const report = run.reports.find(r => r.platform === ui.platform.value);
     const tfms = [...new Set(report.rows.map(r => r.runtime.tfm))];
     options(ui.runtime, tfms.map(tfm => [tfm, framework(tfm)]));
@@ -217,16 +182,14 @@ function benchmarkView(ui, run, history) {
     const revision = run.sha?.slice(0, 8);
     const context = [report.cpu, report.arch, report.os, report.image, rows[0]?.runtime.patch, revision];
     ui.context.textContent = context.filter(Boolean).join(' · ');
-    const memory = ui.metric.value === 'memory';
-    ui['bars-title'].textContent = memory ? 'Sampled peak RSS per job · MiB' : 'Time per job · ms';
-    ui['lines-title'].textContent = memory ? 'Sampled peak RSS history · MiB' : 'Median time · ms';
     renderBenchmarkTable(ui, rows, scenarios, revision);
-    return {
-        bars: { labels: rows.map(r => r.label), datasets: scenarios.map((mode, i) => ({
+    const bars = memory => ({
+        labels: rows.map(r => r.label),
+        datasets: scenarios.map((mode, i) => ({
             label: modes[mode], backgroundColor: palette[i], data: rows.map(r => chartValue(r.measurements[mode], memory))
-        })) },
-        lines: benchmarkLines(history, report, tfm, scenarios, memory)
-    };
+        }))
+    });
+    return { bars: bars(false), memory: bars(true) };
 }
 
 function validRow(row, canary) {
@@ -247,20 +210,88 @@ function validRun(run, id, canary) {
             Array.isArray(report.errors) && Array.isArray(report.rows) && report.rows.every(row => validRow(row, canary)));
 }
 
+function createPlot(canvas, { type, data, stacked = false, single = false, callbacks, plugins = [] }) {
+    const color = getComputedStyle(canvas).color;
+    return new Chart(canvas, {
+        type, data, plugins, options: {
+            responsive: true, maintainAspectRatio: false, animation: false, color,
+            interaction: { intersect: false, mode: 'index' },
+            plugins: {
+                legend: { display: !single, position: 'bottom', labels: { boxWidth: 12, color, usePointStyle: type === 'line' } },
+                tooltip: { callbacks, displayColors: !single, bodyFont: { size: 11 } }
+            },
+            scales: {
+                x: { stacked, offset: single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
+                y: { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
+                    grid: { color: 'rgba(125,135,145,.2)' } }
+            }
+        }
+    });
+}
+
+function updateStatus(state, date, canary) {
+    const hours = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 3600000));
+    const stale = hours > (canary ? 48 : 192);
+    state.classList.toggle('stale', stale);
+    state.textContent = (stale ? 'Overdue · ' : '') + 'Latest run ' + (hours < 1 ? 'less than an hour' : hours + ' h') + ' ago';
+}
+
+function selectSeries(ui, series) {
+    const runner = s => [platforms[s.platform], s.arch, framework(s.tfm)].join(' · ');
+    const runners = [...new Set(series.map(runner))];
+    options(ui.runner, runners.map(name => [name, name]));
+    const candidates = series.filter(s => runner(s) === ui.runner.value);
+    const counts = new Map();
+    const choices = candidates.map(s => {
+        const n = (counts.get(s.group) ?? 0) + 1;
+        counts.set(s.group, n);
+        const label = benchmarkGroups[s.group].label;
+        return [s.group + n, n === 1 ? label : label + ' · older setup ' + (n - 1)];
+    });
+    options(ui.workload, choices);
+    return candidates[ui.workload.selectedIndex];
+}
+
+function setupTabs(host, activate) {
+    const tabs = [...host.querySelectorAll('[role=tab]')];
+    for (const tab of tabs) {
+        tab.onclick = () => {
+            if (tab.getAttribute('aria-selected') === 'true') return;
+            for (const other of tabs) {
+                other.setAttribute('aria-selected', String(other === tab));
+                other.tabIndex = other === tab ? 0 : -1;
+                host.querySelector('#' + other.getAttribute('aria-controls')).hidden = other !== tab;
+            }
+            activate();
+        };
+        tab.onkeydown = event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            let next = tabs.find(t => t !== tab);
+            if (event.key === 'Home') next = tabs[0];
+            if (event.key === 'End') next = tabs.at(-1);
+            next.focus();
+            next.click();
+        };
+    }
+}
+
 export function mount(host, kind) {
     const ui = {};
-    for (const name of ['state', 'content', 'run', 'context', 'platform', 'runtime', 'scenario', 'metric', 'job', 'columns',
-        'rows', 'details', 'errors', 'lines', 'bars', 'bars-title', 'lines-title', 'refresh', 'range', 'more'])
+    for (const name of ['state', 'content', 'run', 'context', 'platform', 'runtime', 'scenario', 'job', 'columns',
+        'rows', 'details', 'errors', 'second', 'bars', 'refresh', 'range', 'more', 'summary', 'message', 'runner', 'workload'])
         ui[name] = host.querySelector('[data-' + name + ']');
 
     const controller = new AbortController();
-    const base = `https://raw.githubusercontent.com/sungaila/PDFtoImage/${kind}-data/`;
+    const base = 'https://raw.githubusercontent.com/sungaila/PDFtoImage/' + kind + '-data/';
     const canary = kind === 'canary';
+    const overview = host.querySelector('#overview');
     let index;
     let history = [];
     let scanned = 0;
-    let plots = [];
-    let fetched;
+    let summary;
+    let generation = 0;
+    const plots = [];
 
     async function request(file) {
         const response = await fetch(base + file, { cache: 'no-store', signal: controller.signal });
@@ -268,8 +299,16 @@ export function mount(host, kind) {
         return response.json();
     }
 
-    function draw() {
-        if (!history.length || controller.signal.aborted) return;
+    function clearPlots() {
+        for (const chart of plots) chart.destroy();
+        plots.length = 0;
+    }
+
+    function plot(canvas, config) {
+        plots.push(createPlot(canvas, config));
+    }
+
+    function drawRun() {
         const run = history.find(r => r.id === ui.run.value) ?? history[0];
         options(ui.platform, run.reports.map(r => [r.platform, platforms[r.platform]]));
         ui.job.href = 'https://github.com/sungaila/PDFtoImage/actions/runs/' + run.id.split('-')[0];
@@ -278,48 +317,45 @@ export function mount(host, kind) {
         ).join('\n');
         for (const box of [ui.columns, ui.rows, ui.details]) box.replaceChildren();
         const chronological = history.slice().reverse();
-        const view = canary ? canaryView(ui, run, chronological) : benchmarkView(ui, run, chronological);
-        ui.range.textContent = `${history.length} runs · last fetched ${dateTime(fetched)}`;
-        ui.more.hidden = scanned >= index.runs.length;
-        plots.forEach(plot => plot.destroy());
-        plots = [];
+        const view = canary ? canaryView(ui, run, chronological) : benchmarkView(ui, run);
         if (!globalThis.Chart) {
             ui.errors.append('\nCharts unavailable. Results are listed below.');
             return;
         }
+        plot(ui.bars, { type: 'bar', data: view.bars, stacked: canary });
+        plot(ui.second, canary
+            ? { type: 'line', data: { labels: chronological.map(r => r.date.slice(0, 10)), datasets: view.lines } }
+            : { type: 'bar', data: view.memory });
+    }
 
-        for (const type of ['bar', 'line']) {
-            const bar = type === 'bar';
-            const data = bar ? view.bars : {
-                labels: chronological.map(r => r.date.slice(0, 10)), datasets: view.lines
-            };
-            const text = getComputedStyle(host).color;
-            plots.push(new Chart(bar ? ui.bars : ui.lines, {
-                type, data, options: {
-                    responsive: true, maintainAspectRatio: false, animation: false, color: text,
-                    interaction: { intersect: false, mode: 'index' },
-                    plugins: {
-                        legend: { position: 'bottom', labels: { boxWidth: 12, color: text } },
-                        tooltip: {
-                            callbacks: {
-                                afterBody(items) {
-                                    if (bar || canary || !items.length) return;
-                                    const point = chronological[items[0].dataIndex];
-                                    const record = point.reports.find(r => r.platform === ui.platform.value);
-                                    const release = record?.rows.find(r => r.label === 'release' && r.runtime.tfm === ui.runtime.value);
-                                    return release ? [versions(release), record.image, point.sha?.slice(0, 8)].filter(Boolean) : [];
-                                }
-                            }
-                        }
-                    },
-                    scales: {
-                        x: { stacked: canary && bar, grid: { display: false }, ticks: { color: text, maxTicksLimit: 6 } },
-                        y: { stacked: canary && bar, beginAtZero: true, ticks: { color: text, precision: canary ? 0 : undefined },
-                            grid: { color: 'rgba(125,135,145,.2)' } }
-                    }
-                }
-            }));
+    function draw() {
+        clearPlots();
+        if (overview.hidden) {
+            if (history.length) drawRun();
+        } else if (!canary && summary?.series?.length && globalThis.Chart) {
+            const series = selectSeries(ui, summary.series);
+            benchmarkSummary(overview, series, benchmarkGroups[series.group].modes, plot);
         }
+    }
+
+    async function loadSummary(refresh, current) {
+        if (refresh || !summary) {
+            const data = await request('overview.json');
+            if (!current()) return;
+            if (data.kind !== kind || data.schema !== 1) throw new Error('Unsupported overview format');
+            summary = data;
+        }
+        if (summary.date) updateStatus(ui.state, summary.date, canary);
+        else ui.state.textContent = 'Awaiting the first published run.';
+        const ready = canary ? summary.packages : summary.series?.length;
+        ui.summary.hidden = !ready;
+        ui.message.hidden = Boolean(ready);
+        if (!ready) {
+            ui.message.textContent = 'No measurements available yet.';
+            return;
+        }
+        if (canary) canarySummary(overview, summary, states);
+        else await charts();
     }
 
     async function loadBatch(records, start) {
@@ -338,55 +374,69 @@ export function mount(host, kind) {
         return { results, offset };
     }
 
-    async function load(append) {
+    async function fetchRuns(refresh, append, current) {
+        const next = append ? index : await request('index.json');
+        if (next.kind !== kind || next.schema !== 1) throw new Error('Unsupported archive format');
+        const { results, offset } = await loadBatch(next.runs, append ? scanned : 0);
+        if (!current()) return;
+        index = next;
+        scanned = offset;
+        history = append ? history.concat(results) : results;
+        options(ui.run, history.map(r => [r.id, dateTime(r.date)]));
+        if (refresh) ui.run.selectedIndex = 0;
+        ui.range.textContent = history.length + ' runs · last fetched ' + dateTime(new Date());
+        ui.more.hidden = scanned >= index.runs.length;
+    }
+
+    async function loadRuns(refresh, append, current) {
+        if (refresh || append || !history.length) await fetchRuns(refresh, append, current);
+        if (!current()) return;
+        ui.content.hidden = !history.length;
+        if (!history.length) {
+            ui.state.textContent = index.runs.length ? 'No results available.' : 'Awaiting the first published run.';
+            return;
+        }
+        updateStatus(ui.state, history[0].date, canary);
+        await charts().catch(() => {});
+    }
+
+    async function load(refresh = false, append = false) {
+        const id = ++generation;
+        const current = () => id === generation && !controller.signal.aborted;
+        clearPlots();
         ui.refresh.disabled = ui.more.disabled = true;
         ui.state.textContent = 'Loading results…';
+        ui.message.textContent = '';
         try {
-            const next = append ? index : await request('index.json');
-            if (next.kind !== kind || next.schema !== 1) throw new Error('Unsupported archive format');
-            if (!next.runs.length) {
-                ui.content.hidden = true;
-                ui.state.textContent = 'Awaiting the first published run.';
-                return;
-            }
-            const { results, offset } = await loadBatch(next.runs, append ? scanned : 0);
-            if (!append && !results.length) {
-                ui.content.hidden = true;
-                ui.state.textContent = 'No results available.';
-                return;
-            }
-            await charts().catch(() => {});
-            if (controller.signal.aborted) return;
-            fetched = new Date();
-            index = next;
-            scanned = offset;
-            history = append ? history.concat(results) : results;
-            options(ui.run, history.map(r => [r.id, dateTime(r.date)]));
-            if (!append) ui.run.selectedIndex = 0;
-            const hours = Math.floor((Date.now() - Date.parse(history[0].date)) / 3600000);
-            const stale = hours > (canary ? 48 : 192);
-            ui.state.classList.toggle('stale', stale);
-            ui.state.textContent = `${stale ? 'Overdue · ' : ''}Latest run ${hours < 1 ? 'less than an hour' : hours + ' h'} ago`;
-            ui.content.hidden = false;
-            draw();
+            if (overview.hidden) await loadRuns(refresh, append, current);
+            else await loadSummary(refresh, current);
+            if (current()) draw();
         } catch (error) {
-            if (!controller.signal.aborted) ui.state.textContent = 'Could not load results. ' + error.message;
+            if (!current()) return;
+            if (overview.hidden) ui.state.textContent = 'Could not load results. ' + error.message;
+            else {
+                summary = undefined;
+                ui.summary.hidden = true;
+                ui.state.textContent = 'Overview unavailable. Open Run for individual results.';
+            }
         } finally {
-            ui.refresh.disabled = ui.more.disabled = false;
+            if (current()) ui.refresh.disabled = ui.more.disabled = false;
         }
     }
 
-    ui.refresh.onclick = () => load(false);
-    ui.more.onclick = () => load(true);
+    setupTabs(host, () => load());
+    if (canary) setupPins(host, controller.signal);
+    ui.refresh.onclick = () => load(true);
+    ui.more.onclick = () => load(false, true);
     host.onchange = draw;
     const theme = new MutationObserver(draw);
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
-    void load(false);
+    void load();
     return {
         dispose() {
             controller.abort();
             theme.disconnect();
-            plots.forEach(plot => plot.destroy());
+            clearPlots();
         }
     };
 }
