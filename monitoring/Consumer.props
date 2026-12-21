@@ -1,0 +1,31 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>$(MonitorFramework)</TargetFramework>
+    <OutputPath Condition="'$(MonitorFolder)' != ''">bin/Release/$(MonitorFolder)/</OutputPath>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <Prefer32Bit>false</Prefer32Bit>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1603;NU1605;NU1608</WarningsAsErrors>
+    <RuntimeFrameworkVersion Condition="'$(MonitorPatch)' != ''">$(MonitorPatch)</RuntimeFrameworkVersion>
+    <RollForward Condition="'$(MonitorPatch)' != ''">Disable</RollForward>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MonitorSource)' != 'master'">
+    <PackageReference Include="PDFtoImage" Version="[$(MonitorCore)]" />
+    <PackageReference Include="PDFtoImage.Parallel" Version="[$(MonitorParallel)]" Condition="'$(MonitorParallel)' != ''" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MonitorSource)' == 'master'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/PDFtoImage/PDFtoImage.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Parallel/Parallel.csproj" Condition="'$(MonitorParallel)' != ''" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MonitorSkia)' != ''">
+    <PackageReference Include="SkiaSharp" Version="[$(MonitorSkia)]" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="[$(MonitorSkia)]" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="[$(MonitorSkia)]" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="[$(MonitorSkia)]" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MonitorPdfium)' != ''">
+    <PackageReference Include="bblanchon.PDFium.$(MonitorOS)" Version="[$(MonitorPdfium)]" />
+  </ItemGroup>
+</Project>

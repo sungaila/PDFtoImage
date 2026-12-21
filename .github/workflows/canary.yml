@@ -1,0 +1,15 @@
+name: Canary
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  canary:
+    uses: ./.github/workflows/monitor.yml
+    with:
+      kind: canary

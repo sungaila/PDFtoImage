@@ -1,0 +1,15 @@
+name: Benchmark
+
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  benchmark:
+    uses: ./.github/workflows/monitor.yml
+    with:
+      kind: benchmark

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Consumer.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <DefineConstants Condition="'$(MonitorParallel)' != ''">$(DefineConstants);PARALLEL</DefineConstants>
+    <DefineConstants Condition="'$(MonitorSource)' == 'master' Or ('$(MonitorParallel)' != '' And $([MSBuild]::VersionGreaterThanOrEquals('$(MonitorParallel)', '2.0.0')))">$(DefineConstants);HAS_WARMUP</DefineConstants>
+  </PropertyGroup>
+</Project>

@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 [assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
 namespace PDFtoImage.Tests
 {
-    public abstract class TestBase
+    public abstract partial class TestBase
     {
         public TestContext? TestContext { get; set; }
 
@@ -14,6 +14,9 @@ namespace PDFtoImage.Tests
         [TestInitialize]
         public void Initialize()
         {
+#if CANARY
+            Current.Value = this;
+#endif
 #if NET6_0_OR_GREATER
             if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
                 Assert.Inconclusive("This test must run on Windows, Linux or macOS.");

@@ -16,6 +16,22 @@ namespace PDFtoImage.Tests
 
         public static void CompareStreams(Stream expectedStream, Stream outputStream)
         {
+#if CANARY
+            try
+            {
+                CompareBytes(expectedStream, outputStream);
+            }
+            catch (AssertFailedException)
+            {
+                TestBase.CheckPixels(expectedStream, outputStream);
+            }
+#else
+            CompareBytes(expectedStream, outputStream);
+#endif
+        }
+
+        private static void CompareBytes(Stream expectedStream, Stream outputStream)
+        {
             Assert.IsNotNull(outputStream);
             Assert.AreNotEqual(0, outputStream.Length);
             Assert.AreEqual(expectedStream.Length, outputStream.Length);

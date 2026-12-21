@@ -8,6 +8,9 @@
 [![Website](https://img.shields.io/website?up_message=online&down_message=offline&url=https%3A%2F%2Fwww.sungaila.de%2FPDFtoImage%2F&style=flat-square&label=website)](https://www.sungaila.de/PDFtoImage/)
 [![GitHub license](https://img.shields.io/github/license/sungaila/PDFtoImage?style=flat-square)](https://github.com/sungaila/PDFtoImage/blob/master/LICENSE)
 
+[![Daily Windows compatibility checks](https://raw.githubusercontent.com/sungaila/PDFtoImage/canary-data/status.svg)](https://www.sungaila.de/PDFtoImage/canary)
+[![Weekly rendering benchmarks](https://raw.githubusercontent.com/sungaila/PDFtoImage/benchmark-data/status.svg)](https://www.sungaila.de/PDFtoImage/benchmark)
+
 A .NET library for rendering PDF files as images.
 
 PDFtoImage uses [PDFium](https://pdfium.googlesource.com/pdfium/) for rendering and [SkiaSharp](https://github.com/mono/SkiaSharp) for images.
