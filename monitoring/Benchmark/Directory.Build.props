@@ -1,0 +1,7 @@
+<Project>
+  <!-- Isolate restore and intermediate assemblies for the source and package variants. -->
+  <PropertyGroup Condition="'$(MonitorFolder)' != ''">
+    <BaseIntermediateOutputPath>obj/$(MonitorFolder)/</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

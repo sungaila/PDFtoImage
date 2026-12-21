@@ -1,0 +1,35 @@
+.report {
+    max-width: 90rem;
+    margin: 1.2rem auto 3rem;
+    color: var(--bs-body-color);
+}
+
+header, .toolbar, .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem 1.2rem;
+    margin: 1rem 0;
+}
+
+header { justify-content: space-between; }
+h1 { font-weight: 650; letter-spacing: -.035em; }
+h2 { font-size: 1.12rem; font-weight: 600; }
+header p { margin: 0; }
+p, .toolbar { color: var(--bs-secondary-color); font-size: .92rem; }
+a { color: var(--bs-link-color); }
+.filters { align-items: end; padding: 1rem 0; border-top: 1px solid var(--bs-border-color); }
+.filters label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 600; }
+.filters a { padding-bottom: .45rem; }
+.plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+.plots section { min-width: 0; border: 1px solid var(--bs-border-color); border-radius: .75rem; padding: 1rem; }
+.plot { position: relative; height: 16rem; overflow: hidden; }
+.plot canvas { max-width: 100%; }
+table { white-space: nowrap; font-size: .9rem; }
+.report ::deep th { font-size: .82rem; color: var(--bs-secondary-color); }
+.report ::deep .flag { font-weight: 600; }
+.report ::deep .flag::before { content: ''; display: inline-block; background: var(--dot); width: .66rem; height: .66rem; border-radius: 50%; margin-right: .4rem; }
+.report ::deep details { border-bottom: 1px solid var(--bs-border-color); padding: .65rem 0; overflow-wrap: anywhere; }
+.report ::deep pre { white-space: pre-wrap; margin: .75rem 0; }
+.report ::deep [data-errors] { color: var(--bs-danger-text-emphasis); white-space: pre-line; overflow-wrap: anywhere; }
+.report ::deep [data-state].stale { color: var(--bs-warning-text-emphasis); }

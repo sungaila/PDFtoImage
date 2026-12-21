@@ -1,0 +1,21 @@
+name: Canary
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force_retest:
+        description: Run all combinations, including previously successful ones
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  canary:
+    uses: ./.github/workflows/monitor.yml
+    with:
+      kind: canary
+      force_retest: ${{ inputs.force_retest || false }}

@@ -1,0 +1,108 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="report" @ref="host">
+    <header>
+        <div>
+            <h1>@Title</h1>
+            <p>@Description</p>
+        </div>
+        <a href="@($"https://github.com/sungaila/PDFtoImage/tree/{Kind}-data")">Data archive ↗</a>
+    </header>
+    <div class="toolbar">
+        <button type="button" class="btn btn-outline-success btn-sm" data-refresh>Refresh</button>
+        <span role="status" data-state>@status</span>
+    </div>
+    <div data-content hidden>
+        <div class="filters">
+            <label>Run <select class="form-select" data-run></select></label>
+            <label>Runner <select class="form-select" data-platform></select></label>
+            @if (Kind == "benchmark")
+            {
+                <label>Runtime <select class="form-select" data-runtime></select></label>
+                <label>Scenario <select class="form-select" data-scenario></select></label>
+                <label>Chart metric
+                    <select class="form-select" data-metric>
+                        <option value="time">Time</option>
+                        <option value="memory">Memory</option>
+                    </select>
+                </label>
+            }
+            <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
+        </div>
+        <div data-errors role="alert"></div>
+        <p data-context></p>
+        <div class="plots">
+            <section>
+                <h2 data-bars-title>@(Kind == "canary" ? "Version combinations" : "Time per job · ms")</h2>
+                <div class="plot"><canvas data-bars role="img" aria-label="Selected run comparison"></canvas></div>
+            </section>
+            <section>
+                <h2 data-lines-title>@(Kind == "canary" ? "Compatibility history" : "Median time · ms")</h2>
+                <div class="plot"><canvas data-lines role="img" aria-label="Results over time"></canvas></div>
+            </section>
+        </div>
+        <div class="toolbar">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-more>Load older runs</button>
+            <span data-range></span>
+        </div>
+        <h2>@(Kind == "canary" ? "Compatibility matrix" : "Measurements")</h2>
+        @if (Kind == "canary")
+        {
+            <p>Checks that resolve to the same package versions share one result. Yellow marks changed file bytes with identical pixels.</p>
+        }
+        else
+        {
+            <p>Time is the median of five runs. Sampled peak RSS includes the benchmark process and its workers. Sampling every 50 ms can miss short peaks or count shared pages more than once.</p>
+        }
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead data-columns></thead>
+                <tbody data-rows></tbody>
+            </table>
+        </div>
+        <div data-details></div>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Description { get; set; } = "";
+
+    private ElementReference host;
+    private IJSObjectReference? report;
+    private string status = "Loading results…";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./reports.js");
+            report = await module.InvokeAsync<IJSObjectReference>("mount", host, Kind);
+        }
+        catch (JSException)
+        {
+            status = "Could not load the report viewer. Reload this page to retry.";
+            StateHasChanged();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (report == null) return;
+        try
+        {
+            await report.InvokeVoidAsync("dispose");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser has already disposed the page.
+        }
+        finally
+        {
+            await report.DisposeAsync();
+        }
+    }
+}
