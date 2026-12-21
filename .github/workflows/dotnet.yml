@@ -97,7 +97,7 @@ jobs:
   dependency-review:
     name: Dependency review
     needs: dependency-submission
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
@@ -504,7 +504,7 @@ jobs:
   publish-test-results:
     name: Aggregate test result statistics
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: read
     concurrency:
@@ -519,7 +519,7 @@ jobs:
           merge-multiple: true
           path: artifacts
       - name: Aggregate test result statistics
-        uses: EnricoMi/publish-unit-test-result-action@c9bbcabcaf28c5ce2a9f8b6ee91c62873071b2ce
+        uses: EnricoMi/publish-unit-test-result-action/linux@c9bbcabcaf28c5ce2a9f8b6ee91c62873071b2ce
         with:
           files: artifacts/**/*.trx
           check_run: false

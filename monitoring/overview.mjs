@@ -138,7 +138,10 @@ function scenarioKey(report, modes) {
     // All scenario fields (including the fixture and warmup policy) affect comparability.
     return modes.map(mode => {
         const scenario = report.scenarios?.[mode];
-        return scenario ? Object.keys(scenario).sort().map(key => [key, scenario[key]]) : null;
+        if (!scenario) return null;
+        return Object.keys(scenario)
+            .sort((a, b) => a.localeCompare(b, 'en'))
+            .map(key => [key, scenario[key]]);
     });
 }
 

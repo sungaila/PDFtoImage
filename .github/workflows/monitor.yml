@@ -24,7 +24,7 @@ env:
 
 jobs:
   resolve:
-    runs-on: windows-latest
+    runs-on: ubuntu-slim
     outputs:
       sdks: ${{ steps.versions.outputs.sdks }}
       plan: ${{ steps.versions.outputs.plan }}
@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: monitoring
       - id: versions
-        run: node monitoring/resolve.mjs "$env:MONITOR_KIND"
+        run: node monitoring/resolve.mjs "$MONITOR_KIND"
 
   measure:
     needs: resolve
@@ -76,7 +76,7 @@ jobs:
   publish:
     needs: [resolve, measure]
     if: always() && !cancelled() && github.ref == 'refs/heads/master'
-    runs-on: windows-latest
+    runs-on: ubuntu-slim
     permissions:
       contents: write
     steps:
@@ -94,7 +94,7 @@ jobs:
           merge-multiple: true
           path: reports
       - id: archive
-        run: node monitoring/publish.mjs "$env:MONITOR_KIND"
+        run: node monitoring/publish.mjs "$MONITOR_KIND"
       - name: Publish results and README graphic
         working-directory: history
         shell: bash
