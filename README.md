@@ -42,7 +42,7 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 
 ## Supported runtimes
 * [.NET](https://learn.microsoft.com/en-us/dotnet/core/introduction)
-* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/standard/net-standard) via .NET Standard 2.0 (4.7.2 or later recommended)
+* [.NET Framework](https://learn.microsoft.com/en-us/dotnet/standard/net-standard) (4.7.2 or later recommended)
 * [Mono](https://www.mono-project.com/)
 
 ## Tested and supported frameworks
