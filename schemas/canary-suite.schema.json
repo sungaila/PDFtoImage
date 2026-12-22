@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "canary-suite.schema.json",
+  "title": "Canary suite result",
+  "type": "object",
+  "description": "Internal JSON emitted by Run.ps1 as smoke.json, golden.json or parallel.json and folded into the runner report.",
+  "properties": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total reported tests in this suite."
+    },
+    "failures": {
+      "type": "array",
+      "description": "Non-passing test cases.",
+      "items": {
+        "$ref": "common.schema.json#/$defs/failure"
+      }
+    }
+  },
+  "required": [
+    "count",
+    "failures"
+  ]
+}

@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "overview.schema.json",
+  "title": "Monitoring overview",
+  "type": "object",
+  "description": "Compact browser-facing aggregate rebuilt from archive runs. Raw measurements and per-job provenance are in runs/*.json.",
+  "properties": {
+    "schema": {
+      "$ref": "common.schema.json#/$defs/schema"
+    },
+    "kind": {
+      "$ref": "common.schema.json#/$defs/kind"
+    },
+    "date": {
+      "type": "string",
+      "description": "Latest archived run timestamp. Omitted while the archive is empty.",
+      "format": "date-time"
+    },
+    "packages": {
+      "$ref": "common.schema.json#/$defs/versions",
+      "description": "Canary package defaults of the latest eligible release. Omitted without results."
+    },
+    "pdfium": {
+      "type": "array",
+      "description": "Canary isolated PDFium updates with SkiaSharp fixed to its package default. Sorted descending.",
+      "items": {
+        "$ref": "#/$defs/compatibility"
+      }
+    },
+    "skia": {
+      "type": "array",
+      "description": "Canary isolated SkiaSharp updates with PDFium fixed to its package default. Sorted descending.",
+      "items": {
+        "$ref": "#/$defs/compatibility"
+      }
+    },
+    "series": {
+      "type": "array",
+      "description": "Benchmark trend groups with the same platform, architecture, TFM and scenario definitions.",
+      "items": {
+        "$ref": "#/$defs/series"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "kind"
+  ],
+  "if": {
+    "properties": {
+      "kind": {
+        "const": "benchmark"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "series"
+    ]
+  },
+  "$defs": {
+    "compatibility": {
+      "type": "object",
+      "description": "Worst of the most recent test per eligible environment for the displayed dependency version. Omitted status means no test was recorded for that package column.",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "NuGet version of the dependency displayed in the table."
+        },
+        "core": {
+          "$ref": "common.schema.json#/$defs/status",
+          "description": "Compatibility with PDFtoImage."
+        },
+        "parallel": {
+          "$ref": "common.schema.json#/$defs/status",
+          "description": "Compatibility with PDFtoImage.Parallel."
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "series": {
+      "type": "object",
+      "description": "Measurements comparable under the same test configuration. Identical platform, architecture and framework can still have distinct test setups.",
+      "properties": {
+        "platform": {
+          "$ref": "common.schema.json#/$defs/platform"
+        },
+        "arch": {
+          "type": "string",
+          "description": "Process architecture."
+        },
+        "tfm": {
+          "type": "string",
+          "description": "Modern .NET target framework."
+        },
+        "group": {
+          "enum": [
+            "jpeg",
+            "encoding"
+          ],
+          "description": "Overview workload family, respectively 20 pages to JPEG or single-page EncodingAsync."
+        },
+        "release": {
+          "type": "array",
+          "description": "Release points built from pinned NuGet package defaults, sorted by package version.",
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        },
+        "master": {
+          "type": "array",
+          "description": "Master points keyed by source commit and dependency versions, sorted by first measured date.",
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      },
+      "required": [
+        "platform",
+        "arch",
+        "tfm",
+        "group",
+        "release",
+        "master"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "description": "One release or source configuration pooled across matching benchmark runs.",
+      "properties": {
+        "versions": {
+          "$ref": "common.schema.json#/$defs/versions"
+        },
+        "sha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Source commit on master points."
+        },
+        "date": {
+          "type": "string",
+          "description": "Timestamp of the first matching archived attempt.",
+          "format": "date-time"
+        },
+        "measurements": {
+          "type": "object",
+          "description": "Median summaries keyed by benchmark scenario.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "Timing and memory aggregate. Each metric is aggregated independently.",
+            "properties": {
+              "ms": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Median of per-run time medians in milliseconds. Null means no timing values."
+              },
+              "timeRuns": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Number of runs contributing time medians."
+              },
+              "peakBytes": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Median of per-run sampled peak RSS values in bytes. Null means no RSS values."
+              },
+              "memoryRuns": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Number of runs contributing sampled peak RSS values."
+              },
+              "limitedCoverage": {
+                "type": "boolean",
+                "description": "True if at least one contributing RSS measurement had limited sampling coverage."
+              }
+            },
+            "required": [
+              "ms",
+              "timeRuns",
+              "peakBytes",
+              "memoryRuns"
+            ]
+          }
+        }
+      },
+      "required": [
+        "versions",
+        "date",
+        "measurements"
+      ]
+    }
+  }
+}

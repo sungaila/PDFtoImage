@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan.schema.json",
+  "title": "Monitoring resolution plan",
+  "type": "object",
+  "description": "Resolved workflow inputs and runtime matrix written before measurement. On invalid input the artifact can contain only diagnostics.",
+  "properties": {
+    "kind": {
+      "$ref": "common.schema.json#/$defs/kind"
+    },
+    "mode": {
+      "$ref": "common.schema.json#/$defs/mode"
+    },
+    "requests": {
+      "$ref": "common.schema.json#/$defs/requests"
+    },
+    "commits": {
+      "$ref": "common.schema.json#/$defs/commits"
+    },
+    "runtimes": {
+      "type": "array",
+      "description": "Ordered modern .NET targets. The Windows job adds net481 separately.",
+      "items": {
+        "$ref": "common.schema.json#/$defs/runtime"
+      }
+    },
+    "versions": {
+      "type": "object",
+      "description": "NuGet package IDs to normalized resolved versions. Keys omitted on lookup failure or when the workflow uses defaults.",
+      "additionalProperties": {
+        "type": "string",
+        "description": "NuGet version or prerelease."
+      }
+    },
+    "errors": {
+      "type": "object",
+      "description": "Resolution failures by package ID or resolution stage. An empty object means lookup succeeded.",
+      "additionalProperties": {
+        "type": "string",
+        "description": "Diagnostic message."
+      }
+    },
+    "revision": {
+      "$ref": "common.schema.json#/$defs/sha",
+      "description": "Commit that selected and ran the harness."
+    },
+    "runId": {
+      "type": "string",
+      "description": "GitHub workflow run ID."
+    },
+    "attempt": {
+      "type": "string",
+      "description": "GitHub workflow attempt number."
+    }
+  },
+  "required": [
+    "kind",
+    "runtimes",
+    "versions",
+    "errors"
+  ]
+}

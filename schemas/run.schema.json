@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run.schema.json",
+  "title": "Archived monitoring run",
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/indexRun"
+    },
+    {
+      "type": "object",
+      "description": "Complete archived attempt, with one report per platform when available.",
+      "properties": {
+        "kind": {
+          "$ref": "common.schema.json#/$defs/kind",
+          "description": "Workflow discriminator on new archived runs. Older runs can omit it."
+        },
+        "reports": {
+          "type": "array",
+          "description": "Platform-specific measurements, including diagnostic-only entries for unavailable jobs.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "canary-report.schema.json"
+              },
+              {
+                "$ref": "benchmark-report.schema.json"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "reports"
+      ]
+    }
+  ],
+  "if": {
+    "required": [
+      "kind"
+    ],
+    "properties": {
+      "kind": {
+        "const": "canary"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "reports": {
+        "items": {
+          "$ref": "canary-report.schema.json"
+        }
+      }
+    }
+  },
+  "else": {
+    "if": {
+      "required": [
+        "kind"
+      ]
+    },
+    "then": {
+      "properties": {
+        "reports": {
+          "items": {
+            "$ref": "benchmark-report.schema.json"
+          }
+        }
+      }
+    }
+  }
+}
