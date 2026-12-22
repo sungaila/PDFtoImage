@@ -221,7 +221,7 @@ function createPlot(canvas, { type, data, stacked = false, single = false, callb
                 tooltip: { callbacks, displayColors: !single, bodyFont: { size: 11 } }
             },
             scales: {
-                x: { stacked, offset: single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
+                x: { stacked, offset: type === 'bar' || single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
                 y: { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
                     grid: { color: 'rgba(125,135,145,.2)' } }
             }
