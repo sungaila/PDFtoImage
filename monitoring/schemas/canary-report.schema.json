@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "canary-report.schema.json",
+  "title": "Canary runner report",
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/report"
+    },
+    {
+      "type": "object",
+      "description": "Canary results on one runner. Variant labels can share a row when they resolve to identical dependencies.",
+      "properties": {
+        "kind": {
+          "const": "canary",
+          "description": "Identifies the producing workflow when present."
+        },
+        "status": {
+          "$ref": "common.schema.json#/$defs/status",
+          "description": "Per-runner status populated by the archive publisher."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Compatibility results by runtime, package set and dependency combination.",
+          "items": {
+            "$ref": "#/$defs/row"
+          }
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    }
+  ],
+  "$defs": {
+    "row": {
+      "type": "object",
+      "description": "Compatibility test attempt for one configuration.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Opaque, versioned cache identifier. Includes the environment, packages and test inputs. Do not parse it for analysis."
+        },
+        "versions": {
+          "$ref": "common.schema.json#/$defs/versions",
+          "description": "Effective package versions used in this test."
+        },
+        "variants": {
+          "type": "array",
+          "description": "Variant labels that resolved to this combination.",
+          "items": {
+            "type": "string",
+            "description": "Package defaults, dependency update or requested combination."
+          }
+        },
+        "runtime": {
+          "$ref": "common.schema.json#/$defs/runtime"
+        },
+        "status": {
+          "$ref": "common.schema.json#/$defs/status"
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether the expected tests produced conclusive results. Failed assertions can still be complete."
+        },
+        "cacheable": {
+          "type": "boolean",
+          "description": "Whether this attempt is eligible for caching if complete and green. False if environment metadata is unavailable or the run is isolated."
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "True when the result came from a prior green attempt. The original tested timestamp is retained."
+        },
+        "tested": {
+          "type": "string",
+          "description": "UTC time this combination was originally executed.",
+          "format": "date-time"
+        },
+        "image": {
+          "type": "string",
+          "description": "Runner image build for the test result."
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Workflow/harness commit for the test."
+        },
+        "sha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Selected PDFtoImage source commit if tested from source."
+        },
+        "error": {
+          "type": "string",
+          "description": "Diagnostic when this row could not complete."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total discovered test cases reported by the suites."
+        },
+        "failures": {
+          "type": "array",
+          "description": "Non-passing test cases.",
+          "items": {
+            "$ref": "common.schema.json#/$defs/failure"
+          }
+        },
+        "framework": {
+          "type": "string",
+          "description": "Actual .NET FrameworkDescription returned by the smoke process."
+        },
+        "arch": {
+          "type": "string",
+          "description": "Actual test process architecture from the smoke process."
+        },
+        "native": {
+          "type": "object",
+          "description": "Loaded native library identity, keyed by file name.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "Observed native binary.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Path of the loaded library relative to the test process directory."
+              },
+              "sha256": {
+                "type": "string",
+                "description": "SHA-256 of the native file, checked against the restored package file."
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ]
+          }
+        }
+      },
+      "required": [
+        "key",
+        "versions",
+        "variants",
+        "runtime",
+        "status",
+        "complete",
+        "tested"
+      ]
+    }
+  }
+}

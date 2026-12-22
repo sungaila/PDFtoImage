@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { overview } from './overview.mjs';
 
 const [kind, mode] = process.argv.slice(2);
@@ -16,6 +17,14 @@ function read(path) {
 
 function write(file, value) {
     writeFileSync(join(directory, file), JSON.stringify(value) + '\n');
+}
+
+function copySchemas() {
+    const source = fileURLToPath(new URL('./schemas', import.meta.url));
+    const dest = join(directory, 'schemas');
+    mkdirSync(dest, { recursive: true });
+    for (const file of readdirSync(source).filter(name => name.endsWith('.schema.json')))
+        copyFileSync(join(source, file), join(dest, file));
 }
 
 function badge(status, summary) {
@@ -67,7 +76,7 @@ function updateCanaryReport(report, tested) {
     }
     for (const row of report.rows) {
         if (!statuses.has(row.status) || !row.complete) row.status = 'red';
-        if (!row.complete) delete tested[row.key];
+        if (!row.complete || row.cacheable === false) delete tested[row.key];
         else if (!row.reused) tested[row.key] = row;
     }
     report.status = report.errors.length ? 'red' : canaryStatus(report.rows.map(row => row.status));
@@ -128,6 +137,7 @@ if (mode === 'init') {
     const index = { schema: 1, kind, runs: [] };
     write('index.json', index);
     write('overview.json', overview(directory, index));
+    copySchemas();
     if (canary) write('tested.json', {});
     badge('waiting', 'awaiting first run');
 } else {
@@ -147,12 +157,13 @@ if (mode === 'init') {
         const date = new Date().toISOString();
         run = { id, date, status, sha: process.env.GITHUB_SHA };
         mkdirSync(join(directory, 'runs'), { recursive: true });
-        write('runs/' + id + '.json', { ...run, reports });
+        write('runs/' + id + '.json', { ...run, kind, reports });
         index.runs.splice(offset, 0, run);
         write('index.json', index);
         if (current) badge(status, label + ' · ' + date.slice(0, 10));
     }
     write('overview.json', overview(directory, index));
+    copySchemas();
     console.log(kind, run);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'status=' + run.status + '\n');
 }

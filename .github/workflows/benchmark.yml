@@ -4,6 +4,23 @@ on:
   schedule:
     - cron: '43 5 * * 1'
   workflow_dispatch:
+    inputs:
+      pdfium_version:
+        description: Exact PDFium NuGet version (including prereleases)
+        type: string
+      skiasharp_version:
+        description: Exact SkiaSharp NuGet version (including prereleases)
+        type: string
+      pdftoimage_ref:
+        description: PDFtoImage commit or tag (empty uses stable NuGet packages)
+        type: string
+      comparison_ref:
+        description: Optional comparison commit or tag
+        type: string
+      publish:
+        description: Publish a regular run without overrides to the data branch (master only)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -13,3 +30,8 @@ jobs:
     uses: ./.github/workflows/monitor.yml
     with:
       kind: benchmark
+      pdfium_version: ${{ inputs.pdfium_version || '' }}
+      skiasharp_version: ${{ inputs.skiasharp_version || '' }}
+      pdftoimage_ref: ${{ inputs.pdftoimage_ref || '' }}
+      comparison_ref: ${{ inputs.comparison_ref || '' }}
+      publish: ${{ inputs.publish || false }}

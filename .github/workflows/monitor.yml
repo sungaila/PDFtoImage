@@ -9,10 +9,21 @@ on:
       force_retest:
         type: boolean
         default: false
+      pdfium_version:
+        type: string
+      skiasharp_version:
+        type: string
+      pdftoimage_ref:
+        type: string
+      comparison_ref:
+        type: string
+      publish:
+        type: boolean
+        default: false
 
 # Serialize discovery too, so a queued run sees the last published results.
 concurrency:
-  group: archive-${{ inputs.kind }}
+  group: ${{ (github.event_name == 'schedule' || inputs.publish) && format('archive-{0}', inputs.kind) || format('manual-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -28,13 +39,30 @@ jobs:
     outputs:
       sdks: ${{ steps.versions.outputs.sdks }}
       plan: ${{ steps.versions.outputs.plan }}
+      mode: ${{ steps.versions.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: monitoring
       - id: versions
+        env:
+          MONITOR_PUBLISH: ${{ inputs.publish }}
+          MONITOR_PDFIUM: ${{ inputs.pdfium_version }}
+          MONITOR_SKIA: ${{ inputs.skiasharp_version }}
+          MONITOR_SOURCE: ${{ inputs.pdftoimage_ref }}
+          MONITOR_COMPARISON: ${{ inputs.comparison_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: node monitoring/resolve.mjs "$MONITOR_KIND"
+      - name: Upload manual resolution plan
+        if: always() && github.event_name == 'workflow_dispatch' && steps.versions.outputs.mode != 'archive'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.kind }}-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            monitoring/obj/plan.json
+            monitoring/schemas/*.json
+          if-no-files-found: error
 
   measure:
     needs: resolve
@@ -49,6 +77,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: needs.resolve.outputs.mode == 'archive'
         with:
           ref: ${{ inputs.kind }}-data
           path: history
@@ -58,24 +87,34 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
+        id: sdk
         if: needs.resolve.outputs.sdks != ''
         with:
           dotnet-version: ${{ needs.resolve.outputs.sdks }}
       - name: Run measurements
+        id: measurements
         env:
           MONITOR_PLAN: ${{ needs.resolve.outputs.plan }}
         run: ${{ inputs.kind == 'canary' && 'node monitoring/canary.mjs' || 'node monitoring/benchmark.mjs' }}
+      - name: Save diagnostic JSON if measurement could not start
+        if: always() && !cancelled() && needs.resolve.outputs.mode == 'artifact'
+        env:
+          MONITOR_PLAN: ${{ needs.resolve.outputs.plan }}
+          MONITOR_SDK_OUTCOME: ${{ steps.sdk.outcome }}
+          MONITOR_MEASURE_OUTCOME: ${{ steps.measurements.outcome }}
+        run: node monitoring/diagnostic.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: results-${{ matrix.os }}
+          name: ${{ needs.resolve.outputs.mode == 'archive' && format('results-{0}', matrix.os) || format('{0}-{1}-{2}-{3}', inputs.kind, github.run_id, github.run_attempt, matrix.os) }}
+          overwrite: ${{ needs.resolve.outputs.mode == 'archive' }}
           path: monitoring/obj/${{ inputs.kind }}/*.json
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: [resolve, measure]
-    if: always() && !cancelled() && github.ref == 'refs/heads/master'
+    if: always() && !cancelled() && needs.resolve.outputs.mode == 'archive' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-slim
     permissions:
       contents: write

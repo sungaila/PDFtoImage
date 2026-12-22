@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { compareRuntime } from './benchmark-comparisons.mjs';
-import { legacyParallel, previousSource } from './benchmark-sources.mjs';
+import { hasParallel, legacyParallel, sourceRoot } from './sources.mjs';
 import { join, resolve } from 'node:path';
 import { createDocumentFixture, documentDpi, documentPageCount } from './benchmark-fixture.mjs';
-import { available, build, execute, hash, index, plan, platform, report, runtimeList, save } from './common.mjs';
+import { artifact, available, build, execute, hash, index, plan, platform, report, runtimeList, save } from './common.mjs';
 
 const fixture = resolve('src/Tests/Assets/Wikimedia_Commons_web.pdf');
 const repetitions = 5;
@@ -44,6 +44,8 @@ report.method = {
     variants: {
         release: 'Stable packages with latest PDFium and SkiaSharp',
         master: 'Current source with latest PDFium and SkiaSharp',
+        candidate: 'Selected source commit or stable NuGet packages with the resolved dependency versions',
+        comparison: 'Optional comparison commit measured with the same dependencies as the candidate',
         'release-default': 'Stable packages with NuGet defaults. sameAs references an identical package graph in this runtime.',
         'master-previous': 'Last successful source revision remeasured with current harness and dependencies. baseline.run identifies its original selection.'
     },
@@ -100,7 +102,16 @@ function sourceRequest(row, current) {
         row.skipped = baseline ? 'unchanged' : 'no-reference';
         return;
     }
-    const SourceRoot = previousSource(row.sha);
+    const SourceRoot = sourceRoot(row.sha, false);
+    return { Skia, Pdfium, Parallel, Source: 'master', SourceRoot };
+}
+
+function selectedRequest(row, current, sha) {
+    if (!sha) return { ...current };
+    const { Skia, Pdfium } = current;
+    const SourceRoot = sourceRoot(sha);
+    const Parallel = row.runtime.patch && hasParallel(SourceRoot) ? 'source' : undefined;
+    if (row.runtime.patch && !Parallel) row.unavailable = 'The selected revision has no PDFtoImage.Parallel project';
     return { Skia, Pdfium, Parallel, Source: 'master', SourceRoot };
 }
 
@@ -129,11 +140,14 @@ function prepareVariant(row, requested, jobs, rows) {
 
 function prepare(runtime) {
     const current = {
-        Core: available(plan.versions.PDFtoImage),
         Skia: available(plan.versions.SkiaSharp),
         Pdfium: available(plan.versions['bblanchon.PDFium.' + platform])
     };
-    if (runtime.patch) current.Parallel = available(plan.versions['PDFtoImage.Parallel']);
+    if (!plan.commits?.source) {
+        current.Core = available(plan.versions.PDFtoImage);
+        if (runtime.patch) current.Parallel = available(plan.versions['PDFtoImage.Parallel']);
+    }
+    if (artifact) return prepareSelected(runtime, current);
     const previous = index.baselines?.[platform]?.[runtime.tfm];
     const variants = combinations(current, previous);
     variants['release-default'] = { Core: current.Core, Parallel: current.Parallel };
@@ -148,6 +162,24 @@ function prepare(runtime) {
         try {
             const requested = versions.Source ? sourceRequest(row, current) : { ...versions };
             if (requested) prepareVariant(row, requested, jobs, rows);
+        } catch (error) {
+            row.error = error.message;
+        }
+    }
+    return { jobs, rows };
+}
+
+function prepareSelected(runtime, current) {
+    const jobs = [];
+    const rows = [];
+    const candidates = { candidate: plan.commits?.source };
+    if (plan.commits?.comparison) candidates.comparison = plan.commits.comparison;
+    for (const [label, sha] of Object.entries(candidates)) {
+        const row = { label, runtime, sha, versions: current, measurements: {} };
+        rows.push(row);
+        report.rows.push(row);
+        try {
+            prepareVariant(row, selectedRequest(row, current, sha), jobs, rows);
         } catch (error) {
             row.error = error.message;
         }

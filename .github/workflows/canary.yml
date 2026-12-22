@@ -5,6 +5,19 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
+      pdfium_version:
+        description: Exact PDFium NuGet version (including prereleases)
+        type: string
+      skiasharp_version:
+        description: Exact SkiaSharp NuGet version (including prereleases)
+        type: string
+      pdftoimage_ref:
+        description: PDFtoImage commit or tag (empty uses stable NuGet packages)
+        type: string
+      publish:
+        description: Publish a regular run without overrides to the data branch (master only)
+        type: boolean
+        default: false
       force_retest:
         description: Run all combinations, including previously successful ones
         type: boolean
@@ -18,4 +31,8 @@ jobs:
     uses: ./.github/workflows/monitor.yml
     with:
       kind: canary
+      pdfium_version: ${{ inputs.pdfium_version || '' }}
+      skiasharp_version: ${{ inputs.skiasharp_version || '' }}
+      pdftoimage_ref: ${{ inputs.pdftoimage_ref || '' }}
+      publish: ${{ inputs.publish || false }}
       force_retest: ${{ inputs.force_retest || false }}

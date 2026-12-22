@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "index.schema.json",
+  "title": "Monitoring archive index",
+  "type": "object",
+  "description": "Newest-first archive index by run ID and attempt. The overview reads individual runs, not just the tip baseline.",
+  "properties": {
+    "schema": {
+      "$ref": "common.schema.json#/$defs/schema"
+    },
+    "kind": {
+      "$ref": "common.schema.json#/$defs/kind"
+    },
+    "runs": {
+      "type": "array",
+      "description": "Archived run summaries, highest run ID and attempt first.",
+      "items": {
+        "$ref": "common.schema.json#/$defs/indexRun"
+      }
+    },
+    "baselines": {
+      "type": "object",
+      "description": "Benchmark only. Platform → target framework → last successful stable-package coordinates.",
+      "additionalProperties": {
+        "type": "object",
+        "description": "Per-framework release baselines.",
+        "additionalProperties": {
+          "$ref": "common.schema.json#/$defs/versions"
+        }
+      }
+    },
+    "masterBaselines": {
+      "type": "object",
+      "description": "Benchmark only. Platform → architecture → target framework → source commit and archived attempt.",
+      "additionalProperties": {
+        "type": "object",
+        "description": "Per-architecture source baselines.",
+        "additionalProperties": {
+          "type": "object",
+          "description": "Per-framework source baselines.",
+          "additionalProperties": {
+            "$ref": "common.schema.json#/$defs/baseline"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "kind",
+    "runs"
+  ]
+}

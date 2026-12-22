@@ -82,6 +82,10 @@ function compareMeasurements(pair, candidate, reference, show, include) {
 
 export function compareRuntime(report, rows) {
     const byLabel = Object.fromEntries(rows.map(row => [row.label, row]));
+    if (byLabel.candidate) {
+        compare(report, byLabel.candidate, byLabel.comparison, true);
+        return;
+    }
     const { release, master, previous, Core, dependencies = previous } = byLabel;
     compare(report, master, release, true);
     compare(report, master, byLabel['master-previous'], false);

@@ -9,17 +9,23 @@ export const hash = path => createHash('sha256').update(readFileSync(path)).dige
 export const platform = { win32: 'Win32', linux: 'Linux', darwin: 'macOS' }[process.platform];
 export const plan = process.env.MONITOR_PLAN ? JSON.parse(process.env.MONITOR_PLAN) : read('monitoring/obj/plan.json');
 if (plan.kind !== 'canary' && plan.kind !== 'benchmark') throw new Error('Unknown monitoring workflow');
+export const artifact = plan.mode === 'artifact';
 export const history = 'history';
-export const index = existsSync(history + '/index.json') ? read(history + '/index.json') : { runs: [] };
+export const index = !artifact && existsSync(history + '/index.json') ? read(history + '/index.json') : { runs: [] };
 export const runtimeList = [...plan.runtimes];
 if (platform === 'Win32') runtimeList.push({ tfm: 'net481' });
 
 const errors = Object.entries(plan.errors).filter(([id]) =>
     !id.startsWith('bblanchon.PDFium.') || id === 'bblanchon.PDFium.' + platform);
 export const report = {
-    platform, image: process.env.ImageVersion, os: release(), arch: process.arch,
+    platform, image: process.env.ImageVersion?.trim() || undefined, imageOs: process.env.ImageOS,
+    os: release(), arch: process.arch,
     cpu: cpus()[0]?.model, cores: cpus().length, errors: errors.map(([, message]) => message), rows: []
 };
+if (plan.mode) Object.assign(report, {
+    kind: plan.kind, mode: plan.mode, requests: plan.requests, commits: plan.commits,
+    runId: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, revision: process.env.GITHUB_SHA
+});
 export function save(finished = false) {
     report.finished = finished;
     const directory = 'monitoring/obj/' + plan.kind;
@@ -27,7 +33,7 @@ export function save(finished = false) {
     writeFileSync(`${directory}/${platform}.json`, JSON.stringify(report));
     // On master the publisher evaluates all runners together, after archiving.
     // Locally and on other branches there is no publication job.
-    if (finished && process.env.GITHUB_REF !== 'refs/heads/master') {
+    if (finished && (artifact || process.env.GITHUB_REF !== 'refs/heads/master')) {
         const failed = report.rows.some(row => row.error || (plan.kind === 'canary' && (!row.complete || row.status !== 'green')))
             || report.archiveRows?.some(row => row.error);
         if (failed || report.errors.length || !report.rows.length) process.exitCode = 1;
@@ -73,7 +79,7 @@ function resolvePackages(graph, assets, versions) {
     };
     for (const [key, version] of Object.entries(resolved)) {
         if (key === 'Parallel' && !versions.Parallel) continue;
-        if (!version || (versions[key] && versions[key] !== 'source' && versions[key] !== version))
+        if (!version || (versions[key] && versions[key] !== 'source' && versions[key].toLowerCase() !== version.toLowerCase()))
             throw new Error(`${key} resolved to ${version}, requested ${versions[key]}`);
     }
     const nativeSkia = platform === 'Linux' ? 'Linux.NoDependencies' : platform;
