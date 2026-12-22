@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.schema.json",
+  "title": "Monitoring shared definitions",
+  "$defs": {
+    "kind": {
+      "enum": [
+        "canary",
+        "benchmark"
+      ],
+      "description": "Monitoring workflow that produced the document."
+    },
+    "mode": {
+      "enum": [
+        "archive",
+        "artifact"
+      ],
+      "description": "Archive mode publishes regular runs. Artifact mode is an isolated manual experiment."
+    },
+    "status": {
+      "enum": [
+        "green",
+        "yellow",
+        "red"
+      ],
+      "description": "Green means passed, yellow means encoded bytes differ but decoded pixels are identical, and red means failed or incomplete."
+    },
+    "schema": {
+      "const": 1,
+      "description": "Version of the monitoring data format."
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "Full Git commit SHA."
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*-[1-9][0-9]*$",
+      "description": "GitHub Actions run ID and attempt joined with a hyphen. Retries share the run ID but have a different attempt."
+    },
+    "platform": {
+      "enum": [
+        "Win32",
+        "Linux",
+        "macOS"
+      ],
+      "description": "Measurement platform. Linux refers to the Ubuntu runner in the published matrix."
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Requested target and the exact runtime planned for this row. On .NET Framework the precise build is probed on Windows.",
+      "properties": {
+        "tfm": {
+          "type": "string",
+          "description": "Target framework moniker, for example net11.0 or net481."
+        },
+        "sdk": {
+          "type": "string",
+          "description": "Exact .NET SDK version selected by release discovery."
+        },
+        "patch": {
+          "type": "string",
+          "description": "Exact modern .NET runtime version. Checked against the running process."
+        },
+        "frameworkBuild": {
+          "type": "string",
+          "description": "Probed .NET Framework description including the exact build, if available."
+        }
+      },
+      "required": [
+        "tfm"
+      ]
+    },
+    "versions": {
+      "type": "object",
+      "description": "Package coordinates, as requested or resolved according to the containing record. Failed builds can retain unresolved coordinates.",
+      "properties": {
+        "Core": {
+          "type": "string",
+          "description": "PDFtoImage package or source project version."
+        },
+        "Parallel": {
+          "type": "string",
+          "description": "PDFtoImage.Parallel version, or source marker before resolving. Omitted for Core-only builds."
+        },
+        "Skia": {
+          "type": "string",
+          "description": "SkiaSharp version. The native assets are checked against this version."
+        },
+        "Pdfium": {
+          "type": "string",
+          "description": "Version of the bblanchon PDFium package for this platform."
+        },
+        "Source": {
+          "type": "string",
+          "description": "Marker that requests project references to PDFtoImage source."
+        }
+      }
+    },
+    "requests": {
+      "type": "object",
+      "description": "Explicit manual workflow inputs. An omitted property means the corresponding input was blank.",
+      "properties": {
+        "pdfium": {
+          "type": "string",
+          "description": "Exact user-supplied NuGet version of PDFium, including optional prerelease label."
+        },
+        "skia": {
+          "type": "string",
+          "description": "Exact user-supplied NuGet version of SkiaSharp, including optional prerelease label."
+        },
+        "source": {
+          "type": "string",
+          "description": "Requested PDFtoImage commit or tag for the candidate."
+        },
+        "comparison": {
+          "type": "string",
+          "description": "Optional requested commit or tag for the benchmark comparison."
+        }
+      }
+    },
+    "commits": {
+      "type": "object",
+      "description": "Immutable commits resolved from the submitted refs.",
+      "properties": {
+        "source": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Candidate checkout commit."
+        },
+        "comparison": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Comparison checkout commit."
+        }
+      }
+    },
+    "indexRun": {
+      "type": "object",
+      "description": "Summary record for one archived workflow attempt.",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/runId"
+        },
+        "date": {
+          "type": "string",
+          "description": "UTC time the attempt was archived.",
+          "format": "date-time"
+        },
+        "status": {
+          "$ref": "common.schema.json#/$defs/status"
+        },
+        "sha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Commit that ran the workflow and harness."
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "status"
+      ]
+    },
+    "baseline": {
+      "type": "object",
+      "description": "Most recent eligible benchmark source used as master-previous on this runner and framework.",
+      "properties": {
+        "sha": {
+          "$ref": "common.schema.json#/$defs/sha"
+        },
+        "run": {
+          "$ref": "common.schema.json#/$defs/runId"
+        }
+      },
+      "required": [
+        "sha",
+        "run"
+      ]
+    },
+    "failure": {
+      "type": "object",
+      "description": "A discovered test case with a non-passing outcome.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "MSTest test name."
+        },
+        "outcome": {
+          "type": "string",
+          "description": "TRX result value, for example Failed."
+        },
+        "encodingOnly": {
+          "type": "boolean",
+          "description": "True for a golden failure when decoded pixels match and encoded bytes differ."
+        },
+        "message": {
+          "type": "string",
+          "description": "Test failure message, truncated by the harness."
+        }
+      },
+      "required": [
+        "name",
+        "outcome",
+        "encodingOnly",
+        "message"
+      ]
+    },
+    "report": {
+      "type": "object",
+      "description": "One runner report. A runner that never produced results can be represented by an empty rows array and an error.",
+      "properties": {
+        "platform": {
+          "$ref": "common.schema.json#/$defs/platform"
+        },
+        "kind": {
+          "$ref": "common.schema.json#/$defs/kind"
+        },
+        "mode": {
+          "$ref": "common.schema.json#/$defs/mode"
+        },
+        "requests": {
+          "$ref": "common.schema.json#/$defs/requests"
+        },
+        "commits": {
+          "$ref": "common.schema.json#/$defs/commits"
+        },
+        "image": {
+          "type": "string",
+          "description": "Exact GitHub-hosted runner image build from ImageVersion. Omitted when unavailable."
+        },
+        "imageOs": {
+          "type": "string",
+          "description": "GitHub runner image family from ImageOS, such as ubuntu26."
+        },
+        "os": {
+          "type": "string",
+          "description": "Host OS kernel release as reported by Node.js."
+        },
+        "arch": {
+          "type": "string",
+          "description": "Node.js process architecture, such as x64 or arm64."
+        },
+        "cpu": {
+          "type": "string",
+          "description": "CPU model reported by the host. Hosted runners may vary between attempts."
+        },
+        "sdk": {
+          "type": "string",
+          "description": "Actual dotnet CLI SDK used by the measurement harness. Canary also fingerprints it for test build reuse."
+        },
+        "cores": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Logical CPU count reported by the host."
+        },
+        "errors": {
+          "type": "array",
+          "description": "Runner-level discovery, preparation or infrastructure errors.",
+          "items": {
+            "type": "string",
+            "description": "Diagnostic message."
+          }
+        },
+        "finished": {
+          "type": "boolean",
+          "description": "True when the measurement loop ended normally. Individual rows may still fail."
+        },
+        "runId": {
+          "type": "string",
+          "description": "GitHub Actions run ID without attempt suffix."
+        },
+        "attempt": {
+          "type": "string",
+          "description": "GitHub Actions attempt number."
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Commit of the workflow and harness, separate from a manually selected source commit."
+        },
+        "unavailable": {
+          "type": "array",
+          "description": "Reasons an optional test suite was unavailable.",
+          "items": {
+            "type": "string",
+            "description": "Unavailable suite and reason."
+          }
+        }
+      },
+      "required": [
+        "platform",
+        "errors"
+      ]
+    }
+  },
+  "description": "Shared fields referenced by the PDFtoImage Canary and Benchmark schemas."
+}

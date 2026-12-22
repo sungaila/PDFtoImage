@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tested.schema.json",
+  "title": "Canary cache",
+  "type": "object",
+  "description": "Map from versioned cache key to complete results or prior diagnostic rows. Only complete green rows in the same measured environment may be reused. This file is not a history of attempts.",
+  "additionalProperties": {
+    "$ref": "canary-report.schema.json#/$defs/row"
+  }
+}

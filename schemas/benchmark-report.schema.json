@@ -1,0 +1,510 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "benchmark-report.schema.json",
+  "title": "Benchmark runner report",
+  "allOf": [
+    {
+      "$ref": "common.schema.json#/$defs/report"
+    },
+    {
+      "type": "object",
+      "description": "Raw measurements and comparisons on a single runner. Compare only matching architectures, TFMs, scenario definitions and fixtures. CPU and images can vary between runs.",
+      "properties": {
+        "kind": {
+          "const": "benchmark",
+          "description": "Workflow that produced the report, when present."
+        },
+        "suite": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Benchmark harness suite version."
+        },
+        "fixture": {
+          "type": "string",
+          "description": "SHA-256 of the primary source PDF fixture."
+        },
+        "sdk": {
+          "type": "string",
+          "description": "Actual dotnet CLI SDK version for the harness."
+        },
+        "scenarios": {
+          "type": "object",
+          "description": "Scenario definitions keyed by measurement ID. Match every setting and fixture hash before pooling samples.",
+          "additionalProperties": {
+            "$ref": "#/$defs/scenario"
+          }
+        },
+        "method": {
+          "type": "object",
+          "description": "Measurement documentation emitted by the harness.",
+          "properties": {
+            "variants": {
+              "type": "object",
+              "description": "Meaning of benchmark row labels.",
+              "additionalProperties": {
+                "type": "string",
+                "description": "Variant definition."
+              }
+            },
+            "comparisons": {
+              "type": "string",
+              "description": "How to find rows referenced by paired comparisons."
+            },
+            "time": {
+              "type": "string",
+              "description": "Time sampling and warmup policy."
+            },
+            "speedup": {
+              "type": "string",
+              "description": "Speedup formula."
+            },
+            "delta": {
+              "type": "string",
+              "description": "Percent change and noise policy."
+            },
+            "memory": {
+              "type": "string",
+              "description": "RSS sampling and interpretation limitations."
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "description": "Primary benchmark rows by runtime and variant.",
+          "items": {
+            "$ref": "#/$defs/row"
+          }
+        },
+        "archiveRows": {
+          "type": "array",
+          "description": "Supplemental rows, including pinned release defaults and remeasured previous master.",
+          "items": {
+            "$ref": "#/$defs/row"
+          }
+        },
+        "comparisons": {
+          "type": "array",
+          "description": "Same-job comparisons. Join row labels and TFM within this runner report.",
+          "items": {
+            "$ref": "#/$defs/comparison"
+          }
+        }
+      },
+      "required": [
+        "rows"
+      ]
+    }
+  ],
+  "$defs": {
+    "scenario": {
+      "type": "object",
+      "description": "Workload definition included in comparability checks.",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Version of this scenario definition."
+        },
+        "fixture": {
+          "type": "string",
+          "description": "SHA-256 of the exact PDF input."
+        },
+        "pages": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pages in the workload or document, as declared by the scenario."
+        },
+        "pageIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based page index for a single-page encoding."
+        },
+        "dpi": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Rendering density in dots per inch."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Target bitmap width in pixels."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Target bitmap height in pixels."
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Encoder quality (0 to 100) when meaningful for the format."
+        },
+        "queries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of metadata queries per sample."
+        },
+        "encoding": {
+          "type": "string",
+          "description": "Which API and process perform encoding."
+        },
+        "format": {
+          "type": "string",
+          "description": "Image output encoding name."
+        },
+        "workers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Configured worker-process count."
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum parallel page requests."
+        },
+        "warmup": {
+          "type": "boolean",
+          "description": "Whether worker warmup occurs before timed samples."
+        }
+      },
+      "required": [
+        "version",
+        "fixture"
+      ]
+    },
+    "row": {
+      "type": "object",
+      "description": "One build or package configuration on one runtime. An errored or skipped row may contain partial measurements.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Variant identifier unique per TFM and runner. Examples are release, master, release-default, candidate and comparison."
+        },
+        "versions": {
+          "$ref": "common.schema.json#/$defs/versions"
+        },
+        "runtime": {
+          "$ref": "common.schema.json#/$defs/runtime"
+        },
+        "sha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Source revision if this variant builds from Git."
+        },
+        "graph": {
+          "type": "object",
+          "description": "Resolved package or project IDs mapped to effective versions.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Resolved version."
+          }
+        },
+        "baseline": {
+          "$ref": "common.schema.json#/$defs/baseline"
+        },
+        "skipped": {
+          "enum": [
+            "no-reference",
+            "unchanged"
+          ],
+          "description": "Why a previous master build was not rerun."
+        },
+        "unavailable": {
+          "type": "string",
+          "description": "Feature or scenario group unavailable at this package or source revision."
+        },
+        "error": {
+          "type": "string",
+          "description": "Build or measurement error. Other scenarios in the row can still have metrics."
+        },
+        "sameAs": {
+          "type": "string",
+          "description": "Identical package graph in another primary row within this report and TFM. Use that row's measurements."
+        },
+        "measurements": {
+          "type": "object",
+          "description": "Results keyed by scenario ID. Missing scenarios have no measured value.",
+          "additionalProperties": {
+            "$ref": "#/$defs/measurement"
+          }
+        }
+      },
+      "required": [
+        "label",
+        "versions",
+        "runtime"
+      ]
+    },
+    "measurement": {
+      "type": "object",
+      "description": "Timing samples and independent memory measurement for a single scenario.",
+      "properties": {
+        "samples": {
+          "type": "array",
+          "description": "Raw timed observations in execution order. Incomplete samples do not produce a median.",
+          "items": {
+            "$ref": "#/$defs/sample"
+          }
+        },
+        "ms": {
+          "type": "number",
+          "description": "Median elapsed milliseconds per job, or per query in metadata workloads. Warmup is outside the elapsed time."
+        },
+        "mad": {
+          "type": "number",
+          "description": "Median absolute deviation of time samples in milliseconds."
+        },
+        "warmup": {
+          "type": "number",
+          "description": "Median worker startup / warmup milliseconds, measured separately."
+        },
+        "error": {
+          "type": "string",
+          "description": "Timing error or invalid sample diagnostic."
+        },
+        "memory": {
+          "$ref": "#/$defs/rss"
+        },
+        "memoryError": {
+          "type": "string",
+          "description": "Memory measurement failed. Timing can still be valid."
+        },
+        "speedup": {
+          "type": "number",
+          "description": "Serial median divided by parallel median. Greater than 1 is faster."
+        },
+        "pagesPerSecond": {
+          "type": "number",
+          "description": "Rendered pages divided by median elapsed seconds."
+        },
+        "delta": {
+          "type": "number",
+          "description": "Percent time change vs. reference. Positive is slower, negative is faster."
+        },
+        "noiseMs": {
+          "type": "number",
+          "description": "Noise threshold in milliseconds, max(10% of reference median, 3 times the sum of both MADs)."
+        },
+        "trend": {
+          "enum": [
+            "within noise",
+            "slower",
+            "faster"
+          ],
+          "description": "Timing change classification under the noise threshold."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Reference row label in the same runner report and TFM."
+        },
+        "change": {
+          "type": "string",
+          "description": "Attribution from the changed package graph and source revision. Combined can include multiple dependencies."
+        }
+      },
+      "required": [
+        "samples"
+      ]
+    },
+    "sample": {
+      "type": "object",
+      "description": "A timed operation in a fresh benchmark process.",
+      "properties": {
+        "ms": {
+          "type": "number",
+          "description": "Elapsed milliseconds per job, or per query for metadata."
+        },
+        "warmup": {
+          "type": "number",
+          "description": "Elapsed setup or warmup milliseconds outside the timed operation."
+        },
+        "version": {
+          "type": "string",
+          "description": "Actual runtime version reported by the benchmark process."
+        },
+        "pid": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Process ID of the timed sample."
+        }
+      },
+      "required": [
+        "ms",
+        "warmup",
+        "version",
+        "pid"
+      ]
+    },
+    "rss": {
+      "type": "object",
+      "description": "Peak sampled resident set size in bytes from a separate run. Includes parent and worker processes, can double-count shared pages, and can miss short peaks.",
+      "properties": {
+        "peakBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum observed aggregate working set in bytes."
+        },
+        "workers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Worker processes reported by the memory sample protocol."
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of RSS observations."
+        },
+        "intervalMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Configured sampling interval in milliseconds."
+        },
+        "limitedCoverage": {
+          "type": "boolean",
+          "description": "True when fewer than three observations make the RSS peak less representative."
+        }
+      },
+      "required": [
+        "peakBytes",
+        "workers",
+        "samples",
+        "intervalMs",
+        "limitedCoverage"
+      ]
+    },
+    "comparison": {
+      "type": "object",
+      "description": "Comparison of two builds measured in the same job. A source range can contain multiple commits.",
+      "properties": {
+        "tfm": {
+          "type": "string",
+          "description": "Target framework moniker used by both rows."
+        },
+        "candidate": {
+          "type": "string",
+          "description": "Candidate row label."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Reference row label."
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Source commit of the reference, if applicable."
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/sha",
+          "description": "Source commit of the candidate, if applicable."
+        },
+        "commitRange": {
+          "type": "string",
+          "description": "GitHub comparison URL between source commits."
+        },
+        "status": {
+          "enum": [
+            "same-build",
+            "no-reference",
+            "unchanged",
+            "unavailable",
+            "partial",
+            "measured"
+          ],
+          "description": "Availability and completeness of the comparison."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Diagnostic if one variant could not be measured."
+        },
+        "change": {
+          "type": "string",
+          "description": "Attribution based on source and package graph changes."
+        },
+        "packages": {
+          "type": "array",
+          "description": "Package IDs whose resolved versions changed.",
+          "items": {
+            "type": "object",
+            "description": "Package version change.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "NuGet package or project ID."
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Reference version, null if absent."
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Candidate version, null if absent."
+              }
+            },
+            "required": [
+              "name",
+              "before",
+              "after"
+            ]
+          }
+        },
+        "scenarios": {
+          "type": "object",
+          "description": "Per-workload comparison. Unavailable entries carry status only.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "Comparison metrics for a scenario.",
+            "properties": {
+              "status": {
+                "enum": [
+                  "unavailable"
+                ],
+                "description": "One or both inputs could not produce a time median."
+              },
+              "delta": {
+                "type": "number",
+                "description": "100 × (candidate median / reference median − 1). Positive means slower."
+              },
+              "noiseMs": {
+                "type": "number",
+                "description": "Noise threshold in milliseconds."
+              },
+              "trend": {
+                "type": "string",
+                "description": "Within noise, faster or slower."
+              },
+              "referenceMs": {
+                "type": "number",
+                "description": "Reference median time in milliseconds."
+              },
+              "candidateMs": {
+                "type": "number",
+                "description": "Candidate median time in milliseconds."
+              },
+              "referencePeakBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Reference sampled peak RSS in bytes."
+              },
+              "candidatePeakBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Candidate sampled peak RSS in bytes."
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "tfm",
+        "candidate",
+        "reference",
+        "scenarios",
+        "status"
+      ]
+    }
+  }
+}
