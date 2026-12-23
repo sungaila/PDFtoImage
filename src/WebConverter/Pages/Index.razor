@@ -1,265 +1,191 @@
-﻿@page "/"
-@using ByteSizeLib;
-@using Microsoft.Extensions.Logging;
-@using PDFtoImage
-@using System.IO;
-@using System.Runtime.InteropServices;
-@using System.Reflection;
-@using System.ComponentModel.DataAnnotations;
-@using PDFtoImage.WebConverter.Models;
-@using SkiaSharp;
-@using System.Threading;
-@using System.Text.Json;
-@using PatrickJahr.Blazor.WebShare;
-@using PatrickJahr.Blazor.WebShare.Models;
-@inject ILogger<Index> Logger
+@page "/"
+@using ByteSizeLib
+@using PDFtoImage.WebConverter.Models
+@using SkiaSharp
 @inject IJSRuntime JS
-@inject WebShareService WebShareService
 
-<PageTitle>Conversion</PageTitle>
+<PageTitle>Conversion · PDFtoImage</PageTitle>
 
-<div class="mb-3">
-    <div class="row">
-        <div class="col-sm">
-            <EditForm Model=@Model OnValidSubmit="@Submit" @onreset="Reset">
+<div class="converter" @ref="host">
+    <header class="conversion-header">
+        <h1>Conversion</h1>
+        <span class="offline" data-offline hidden>
+            <span class="oi oi-check" aria-hidden="true"></span> Available offline
+        </span>
+    </header>
+
+    <div class="workspace">
+        <div class="settings">
+            <EditForm EditContext="@form" OnValidSubmit="Submit" OnInvalidSubmit="InvalidSubmit" @key="Model">
                 <DataAnnotationsValidator />
-
-                <div class="btn-group" role="group">
-                    <button type="submit" class="btn btn-primary" disabled="@(IsLoading || Model.File == null)">
-                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true" hidden="@(!IsLoading)"></span> Convert
-                    </button>
-                    <input type="reset" class="btn btn-outline-secondary" value="Reset" disabled="@IsLoading" />
-                </div>
-
-                <div class="mt-3 mx-auto">
-                    <ValidationSummary class="validation-errors alert alert-warning" role="list" />
-                </div>
-
-                <div class="alert alert-danger mx-auto" role="alert" hidden="@(LastException == null)">
-                    @LastException?.Message
-                </div>
-
-                <div class="alert alert-info mx-auto" role="alert" hidden="@(Model.File == null || Model.Output != null)">
-                    @(Model.File != null ? $"{Model.File.Name} ({ByteSize.FromBytes(Model.File.Size).ToString()}, {Model.File.ContentType})" : null)
-                </div>
-
-                <div class="card mt-3 mb-3">
-                    <h5 class="card-header">Input</h5>
-                    <div class="card-body">
-                        <div class="form-group row mb-1">
-                            <label for="fileUpload" class="col-sm-3 col-form-label label-nowrap">File</label>
-                            <div class="col-sm">
-                                <InputFile OnChange="OnInputFileChange" id="fileUpload" single class="custom-file-input form-control-file" accept="application/pdf" />
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <label for="fileUploadPassword" class="col-sm-3 col-form-label label-nowrap">Password</label>
-                            <div class="col-sm">
-                                <InputText @bind-Value="Model.Password" type="password" autocomplete="current-password" id="fileUploadPassword" class="form-control form-control-sm" placeholder="if needed" />
-                            </div>
-                        </div>
-
-                        <div class="form-group row">
-                            <label for="page" class="col-sm-3 col-form-label label-nowrap">Page</label>
-                            <div class="col-sm">
-                                <InputNumber @bind-Value="Model.Page" id="page" class="form-control form-control-sm" min="0" max="@int.MaxValue" step="1" />
-                            </div>
-
-                            <div class="col-sm" />
-                            <div class="col-sm" />
-                        </div>
-                    </div>
-                </div>
-
-                <div class="card mb-3">
-                    <h5 class="card-header">Output</h5>
-                    <div class="card-body">
-                        <div class="form-group row">
-                            <label for="fileType" class="col-sm-3 form-label col-form-label label-nowrap">Format</label>
-                            <div class="col-sm">
-                                <InputSelect @bind-Value="Model.Format" id="fileType" class="form-control form-control-sm">
-                                    @foreach (var format in RenderRequest.FormatWhitelist)
-                                    {
-                                        <option value="@format">@format</option>
-                                    }
-                                </InputSelect>
-                            </div>
-
-                            <label for="quality" class="col-sm-3 form-label col-form-label label-nowrap" hidden="@(Model.Format != SKEncodedImageFormat.Jpeg)">Quality</label>
-                            <div class="col-sm" hidden="@(Model.Format != SKEncodedImageFormat.Jpeg)">
-                                <InputNumber @bind-Value="Model.Quality" id="quality" class="form-control form-control-sm" min="0" max="100" step="1" />
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="card mb-3">
-                    <h5 class="card-header">Sizing &amp; rotation</h5>
-                    <div class="card-body">
-                        <div class="form-group row mb-1">
-                            <label for="width" class="col-sm-3 col-form-label label-nowrap">Width</label>
-                            <div class="col-sm">
-                                <InputNumber @bind-Value="Model.Width" id="width" class="form-control form-control-sm" min="1" max="@int.MaxValue" step="1" />
-                            </div>
-
-                            <label for="height" class="col-sm-3 col-form-label label-nowrap">Height</label>
-                            <div class="col-sm">
-                                <InputNumber @bind-Value="Model.Height" id="height" class="form-control form-control-sm" min="1" max="@int.MaxValue" step="1" />
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <label for="dpi" class="col-sm-3 col-form-label label-nowrap" max="@int.MaxValue" step="1">DPI</label>
-                            <div class="col-sm">
-                                <InputNumber @bind-Value="Model.Dpi" id="dpi" class="form-control form-control-sm" min="1" max="@int.MaxValue" step="1" aria-describedby="dpiHint" disabled="@(Model.Width != null || Model.Height != null)" />
-                                <small id="dpiHint" class="form-text text-muted">If width &amp; height unset</small>
-                            </div>
-
-                            <label for="rotation" class="col-sm-3 col-form-label label-nowrap">Rotation</label>
-                            <div class="col-sm">
-                                <InputSelect @bind-Value="Model.Rotation" id="rotation" class="form-control form-control-sm" aria-describedby="rotationHint">
-                                    @foreach (var rotation in Enum.GetValues<PdfRotation>())
-                                    {
-                                        <option value="@rotation">@(RenderRequest.GetRotationLocalized(rotation))</option>
-                                    }
-                                </InputSelect>
-                                <small id="rotationHint" class="form-text text-muted">Degrees are clockwise</small>
-                            </div>
-                        </div>
-
-                        <div class="form-group row">
-                            <div class="col-sm">
-                                <InputCheckbox @bind-Value="Model.WithAspectRatio" id="withAspectRatio" class="form-check-input" disabled="@((Model.Width == null && Model.Height == null) || (Model.Width != null && Model.Height != null))" />
-                                <label for="withAspectRatio">Keep aspect ratio</label>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="card mb-3">
-                    <h5 class="card-header">Render options</h5>
-                    <div class="card-body">
-                        <div class="form-group row mb-1">
-                            <div>
-                                <InputCheckbox @bind-Value="Model.UseTiling" id="useTiling" class="form-check-input" />
-                                <label for="useTiling">
-                                    Tiled rendering <span class="oi oi-puzzle-piece" aria-hidden="true" title="Render the PDF document as several segments and merge them into the final image.
-This option can help with rendering problems (e.g. missing text) at very high resolutions." />
-                                </label>
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <div>
-                                <InputCheckbox @bind-Value="Model.WithAnnotations" id="withAnnotations" class="form-check-input" />
-                                <label for="withAnnotations">Annotations</label>
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <div>
-                                <InputCheckbox @bind-Value="Model.WithFormFill" id="withFormFill" class="form-check-input" />
-                                <label for="withFormFill">Form fill</label>
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <div>
-                                <InputCheckbox @bind-Value="Model.Grayscale" id="grayscale" class="form-check-input" />
-                                <label for="grayscale">Grayscale</label>
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <div>
-                                <InputCheckbox @bind-Value="Model.AntiAliasingText" id="antiAliasingText" class="form-check-input" />
-                                <label for="antiAliasingText">Anti-aliasing for text</label>
-                            </div>
-
-                            <div>
-                                <InputCheckbox @bind-Value="Model.AntiAliasingImages" id="antiAliasingImages" class="form-check-input" />
-                                <label for="antiAliasingImages">Anti-aliasing for images</label>
-                            </div>
-
-                            <div>
-                                <InputCheckbox @bind-Value="Model.AntiAliasingPaths" id="antiAliasingPaths" class="form-check-input" />
-                                <label for="antiAliasingPaths">Anti-aliasing for paths</label>
-                            </div>
-                        </div>
-
-                        <div class="form-group row mb-1">
-                            <label for="backgroundColor" class="col-sm-3 col-form-label label-nowrap">Background</label>
-                            <div class="col-sm">
-                                <input @bind="Model.BackgroundColor" type="color" id="backgroundColor" />
-                            </div>
-
-                            <label for="opacity" class="col-sm-3 col-form-label label-nowrap">Opacity</label>
-                            <div class="col-sm">
-                                <InputNumber @bind-Value="Model.Opacity" id="opacity" class="form-control form-control-sm" min="@byte.MinValue" max="@byte.MaxValue" step="1" />
-                            </div>
-                        </div>
-
-                        <div class="card">
-                            <div class="card-header">
-                                <InputCheckbox @bind-Value="Model.UseBounds" id="boundsText" class="form-check-input" />
-                                <label for="boundsText">Bounds</label>
-                            </div>
-                            <div class="card-body">
-                                <div class="form-group row mb-1">
-                                    <label for="boundsX" class="col-sm-3 col-form-label label-nowrap">X</label>
-                                    <div class="col-sm">
-                                        <InputNumber @bind-Value="Model.BoundsX" id="boundsX" class="form-control form-control-sm" min="@float.MinValue" max="@float.MaxValue" step="0.000001" disabled="@(!Model.UseBounds)" />
-                                    </div>
-
-                                    <label for="boundsY" class="col-sm-3 col-form-label label-nowrap">Y</label>
-                                    <div class="col-sm">
-                                        <InputNumber @bind-Value="Model.BoundsY" id="boundsY" class="form-control form-control-sm" min="@float.MinValue" max="@float.MaxValue" step="0.000001" disabled="@(!Model.UseBounds)" />
-                                    </div>
-                                </div>
-
-                                <div class="form-group row mb-1">
-                                    <label for="boundsWidth" class="col-sm-3 col-form-label label-nowrap">Width</label>
-                                    <div class="col-sm">
-                                        <InputNumber @bind-Value="Model.BoundsWidth" id="boundsWidth" class="form-control form-control-sm" min="@float.MinValue" max="@float.MaxValue" step="0.000001" disabled="@(!Model.UseBounds)" />
-                                    </div>
-
-                                    <label for="boundsHeight" class="col-sm-3 col-form-label label-nowrap">Height</label>
-                                    <div class="col-sm">
-                                        <InputNumber @bind-Value="Model.BoundsHeight" id="boundsHeight" class="form-control form-control-sm" min="@float.MinValue" max="@float.MaxValue" step="0.000001" disabled="@(!Model.UseBounds)" />
-                                    </div>
-                                </div>
-
-                                <div class="form-group row">
-                                    <div class="col-sm">
-                                        <InputCheckbox @bind-Value="Model.DpiRelativeToBounds" id="dpiRelativeToBounds" class="form-check-input" disabled="@(!Model.UseBounds)" />
-                                        <label for="dpiRelativeToBounds">DPI relative to bounds</label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </EditForm>
-        </div>
-
-        <div class="col-sm">
-            <div hidden="@(IsLoading || Model.Output == null || LastException != null)">
-                <div class="btn-group" role="group">
-                    <button type="button" class="btn btn-success" @onclick="DownloadImage">
-                        <span class="oi oi-data-transfer-download" aria-hidden="true" /> Download
-                    </button>
-                    @if (IsWebShareSupported)
-                    {
-                        <button type="button" class="btn btn-outline-success" @onclick="ShareImage">
-                            <span class="oi oi-share-boxed" aria-hidden="true" /> Share
+                <fieldset disabled="@rendering" class="settings-panel">
+                    <legend class="visually-hidden">Conversion settings</legend>
+                    <div class="file-heading">
+                        <SettingLabel For="fileUpload" Text="PDF file" Hint="Choose one PDF up to 250 MB. Your file stays on this device." Example="@CodeSample.File" />
+                        <button class="text-action" type="button" @onclick="TogglePassword" aria-controls="password-panel"
+                                aria-expanded="@Expanded(showPassword)">
+                            <span class="oi oi-lock-locked" aria-hidden="true"></span> Password
                         </button>
-                    }
+                    </div>
+                    <div class="drop-area">
+                        <InputFile OnChange="SelectFile" id="fileUpload" accept=".pdf,application/pdf" aria-describedby="fileUpload-hint file-info" />
+                        @if (Model.File is null)
+                        {
+                            <span class="upload-icon oi oi-cloud-upload" aria-hidden="true"></span>
+                            <span class="choose-file">Choose a PDF</span>
+                            <span class="drop-hint">or drop it here</span>
+                        }
+                        else
+                        {
+                            <span class="upload-icon oi oi-document" aria-hidden="true"></span>
+                            <strong class="file-name">@Model.File.Name</strong>
+                            <span class="drop-hint">@ByteSize.FromBytes(Model.File.Size) · Change file</span>
+                        }
+                    </div>
+                    <div id="file-info" class="file-info" role="status" aria-atomic="true">
+                        @if (reading)
+                        {
+                            <span>Reading PDF…</span>
+                        }
+                        else
+                        {
+                            @if (pageCount.HasValue)
+                            {
+                                <span>@pageCount @(pageCount == 1 ? "page" : "pages")</span>
+                            }
+                            @if (pageSize is { } size)
+                            {
+                                <span>Page @Model.Page · @size.Width.ToString("0.##") × @size.Height.ToString("0.##") pt</span>
+                            }
+                            @if (metadataWarning != null)
+                            {
+                                <span class="metadata-warning" @key="metadataWarning">
+                                    <button type="button" class="help-button" aria-label="PDF metadata warning"
+                                            aria-describedby="metadata-warning-message" aria-expanded="false" aria-controls="metadata-warning-help">
+                                        <span class="oi oi-warning" aria-hidden="true"></span>
+                                    </button>
+                                    <span class="setting-help" id="metadata-warning-help" aria-hidden="true" hidden>@metadataWarning</span>
+                                    <span class="visually-hidden" id="metadata-warning-message">@metadataWarning</span>
+                                </span>
+                            }
+                        }
+                    </div>
+                    <div id="password-panel" class="mb-3" hidden="@(!showPassword)">
+                        <SettingLabel For="fileUploadPassword" Text="PDF password" Hint="For protected PDFs. The example uses a placeholder to keep your password private." Example="@CodeSample.Password" />
+                        <InputText @bind-Value="Model.Password" @bind-Value:after="ReadMetadata" type="password" autocomplete="off"
+                                   id="fileUploadPassword" aria-describedby="fileUploadPassword-hint" class="form-control" />
+                    </div>
+
+                    <div class="field-grid">
+                        <div>
+                            <SettingLabel For="page" Text="Page" Hint="Select one page. Page 1 is index 0 in C#." Example="@Sample.Page" />
+                            <div class="input-group">
+                                <InputNumber @key="Model.File" @bind-Value="Model.Page" @bind-Value:after="ReadPageSize" id="page" class="form-control"
+                                             aria-describedby="page-hint file-info" required min="1" max="@pageCount" />
+                                @if (pageCount.HasValue)
+                                {
+                                    <span class="input-group-text" aria-hidden="true">of @pageCount</span>
+                                }
+                            </div>
+                        </div>
+                        <div>
+                            <SettingLabel For="fileType" Text="Format" Hint="PNG preserves fine detail. JPEG compresses photos. WebP supports transparency and small files." Example="@Sample.Method" />
+                            <InputSelect @bind-Value="Model.Format" id="fileType" class="form-select" aria-describedby="fileType-hint">
+                                <option value="Png">PNG</option>
+                                <option value="Jpeg">JPEG</option>
+                                <option value="Webp">WebP</option>
+                            </InputSelect>
+                        </div>
+                        @if (Model.Format == SKEncodedImageFormat.Jpeg)
+                        {
+                            <div class="full-row">
+                                <SettingLabel For="quality" Text="JPEG quality" Hint="Use 0–100. Higher values preserve more detail and usually produce larger files." Example="@Sample.Quality" />
+                                <InputNumber @bind-Value="Model.Quality" id="quality" class="form-control" aria-describedby="quality-hint" required min="0" max="100" />
+                            </div>
+                        }
+                    </div>
+
+                    <details class="advanced">
+                        <summary><span class="oi oi-cog" aria-hidden="true"></span> Advanced options</summary>
+                        <AdvancedSettings Model="@Model" />
+                    </details>
+                    <div role="alert">
+                        <ValidationSummary class="validation-errors" />
+                        @if (error != null)
+                        {
+                            <p class="alert alert-danger">@error</p>
+                        }
+                    </div>
+                    <div class="actions">
+                        <button type="submit" class="btn btn-success convert" disabled="@(reading || Model.Input == null)">
+                            @if (rendering)
+                            {
+                                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span> <text>Converting…</text>
+                            }
+                            else
+                            {
+                                <text>Convert</text> <span class="oi oi-arrow-right" aria-hidden="true"></span>
+                            }
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Reset</button>
+                    </div>
+                </fieldset>
+            </EditForm>
+
+            <details class="source">
+                <summary><span class="oi oi-code" aria-hidden="true"></span> Show C# code</summary>
+                <div class="source-content">
+                    <pre tabindex="0" aria-label="C# example"><code>@Sample.Full()</code></pre>
+                    <button class="btn btn-sm btn-outline-success" type="button" @onclick="CopyCode">
+                        <span class="oi oi-clipboard" aria-hidden="true"></span> Copy code
+                    </button>
+                    <span role="status">@copyStatus</span>
                 </div>
-                <div class="mt-3">
-                    <img id="outputImage" alt="The converted PDF output" style="max-width: 100%; width: auto; height: auto; border-radius: 8px; padding: 0;border-style: solid; border-width: thin; border-color: var(--bs-border-color-translucent);" />
-                </div>
-            </div>
+            </details>
         </div>
+
+        <div class="visually-hidden" role="status" aria-atomic="true">@status</div>
+        <section class="preview @(result == null ? "empty" : "")" aria-labelledby="preview-title" @ref="preview">
+            <header>
+                <h2 id="preview-title" tabindex="-1" @ref="previewTitle">Preview</h2>
+                @if (result != null)
+                {
+                    <div class="actions">
+                        <a class="btn btn-success btn-sm" download="@result.Name" href="@result.Url">
+                            <span class="oi oi-data-transfer-download" aria-hidden="true"></span> Download
+                        </a>
+                        @if (result.Shareable)
+                        {
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ShareImage">
+                                <span class="oi oi-share-boxed" aria-hidden="true"></span> Share
+                            </button>
+                        }
+                    </div>
+                }
+            </header>
+            <div class="canvas">
+                @if (result == null)
+                {
+                    <div class="placeholder-image" aria-hidden="true">
+                        <span class="oi oi-image"></span>
+                    </div>
+                    <span>@(rendering ? "Converting…" : "Your image will appear here")</span>
+                }
+                else
+                {
+                    <div class="image-frame">
+                        <img id="outputImage" src="@result.Url" alt="@result.Description" />
+                        <span class="corner top-0 start-0" aria-hidden="true"></span>
+                        <span class="corner top-0 start-100" aria-hidden="true"></span>
+                        <span class="corner top-100 start-0" aria-hidden="true"></span>
+                        <span class="corner top-100 start-100" aria-hidden="true"></span>
+                    </div>
+                }
+            </div>
+            @if (result != null)
+            {
+                <footer aria-hidden="true">@result.Description</footer>
+            }
+        </section>
     </div>
 </div>

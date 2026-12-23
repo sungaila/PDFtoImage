@@ -1,38 +1,35 @@
-// Caution! Be sure you understand the caveats before publishing an application with
-// offline support. See https://aka.ms/blazor-offline-considerations
-const readAsDataURLAsync = (file) => {
-    const fileReader = new FileReader();
-
-    return new Promise((resolve, reject) => {
-        fileReader.onerror = error => {
-            fileReader.abort();
-            reject(new DOMException(error));
-        };
-
-        fileReader.onload = () => {
-            resolve(fileReader.result);
-        };
-
-        fileReader.readAsDataURL(file);
-    });
-};
-
-let webShareFormData = null;
-
 self.importScripts('./service-worker-assets.js');
 self.addEventListener('install', event => event.waitUntil(onInstall(event)));
 self.addEventListener('activate', event => event.waitUntil(onActivate(event)));
-self.addEventListener('fetch', event => event.respondWith(onFetch(event)));
-self.addEventListener('message', event => onMessage(event));
+self.addEventListener('fetch', event => {
+    if (event.request.method === 'POST' && event.request.url === new URL('receive-webshare', baseUrl).href) {
+        const incoming = receiveShare(event.request);
+        event.respondWith(incoming.then(share => share.response));
+        event.waitUntil(incoming.then(share => share.delivered));
+    } else if (event.request.method === 'GET') {
+        event.respondWith(onFetch(event));
+    }
+});
+self.addEventListener('message', event => {
+    if (event.data?.type === 'check-offline') {
+        event.waitUntil(caches.match(new URL('index.html', baseUrl), { cacheName }).then(ready => {
+            if (ready) event.source.postMessage({ type: 'offline-ready' });
+        }));
+    }
+    if (event.data?.type === 'receive-webshare') {
+        const { id } = event.data;
+        const entry = shares.get(id);
+        event.source.postMessage({ type: 'shared-pdf', id, file: entry?.file });
+        entry?.finish();
+    }
+});
 
-const cacheNamePrefix = 'offline-cache-';
+const cacheNamePrefix = `pdftoimage-${self.registration.scope}-`;
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
-const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff$/, /\.png$/, /\.webp$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.ttf$/, /\.webmanifest$/];
-const offlineAssetsExclude = [/^service-worker\.js$/];
+const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2?$/, /\.svg$/, /\.png$/, /\.webp$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.ttf$/, /\.webmanifest$/];
+const offlineAssetsExclude = [/^service-worker\.js$/, /^(screenshots|windows11|android|ios)\//];
 
-// Replace with your base path if you are hosting on a subfolder. Ensure there is a trailing '/'.
-const base = "/";
-const baseUrl = new URL(base, self.origin);
+const baseUrl = new URL(self.registration.scope);
 const manifestUrlList = self.assetsManifest.assets.map(asset => new URL(asset.url, baseUrl).href);
 
 async function onInstall(event) {
@@ -49,72 +46,45 @@ async function onInstall(event) {
 async function onActivate(event) {
     console.info('Service worker: Activate');
 
-    // Delete unused caches
+    // Older versions used an origin-wide prefix. Only migrate this app's own cache.
     const cacheKeys = await caches.keys();
-    await Promise.all(cacheKeys
-        .filter(key => key.startsWith(cacheNamePrefix) && key !== cacheName)
-        .map(key => caches.delete(key)));
+    await Promise.all(cacheKeys.map(async key => {
+        if (key === cacheName) return;
+        const legacy = key.startsWith('offline-cache-')
+            && await caches.match(new URL('index.html', baseUrl), { cacheName: key });
+        if (legacy || key.startsWith(cacheNamePrefix)) await caches.delete(key);
+    }));
 }
 
 async function onFetch(event) {
-    let cachedResponse = null;
-    if (event.request.method === 'GET') {
-        // For all navigation requests, try to serve index.html from cache,
-        // unless that request is for an offline resource.
-        // If you need some URLs to be server-rendered, edit the following check to exclude those URLs
-        const shouldServeIndexHtml = event.request.mode === 'navigate'
-            && !manifestUrlList.some(url => url === event.request.url);
+    // For all navigation requests, try to serve index.html from cache,
+    // unless that request is for an offline resource.
+    // If you need some URLs to be server-rendered, edit the following check to exclude those URLs
+    const shouldServeIndexHtml = event.request.mode === 'navigate'
+        && !manifestUrlList.some(url => url === event.request.url);
 
-        const request = shouldServeIndexHtml ? 'index.html' : event.request;
-        const cache = await caches.open(cacheName);
-        cachedResponse = await cache.match(request);
-    } else if (event.request.method === 'POST') {
-        if (event.request.url.endsWith('/receive-webshare')) {
-            webShareFormData = await event.request.formData();
-            return Response.redirect('/', 303);
-        }
-    }
-
-    return cachedResponse || fetch(event.request);
+    const request = shouldServeIndexHtml ? 'index.html' : event.request;
+    const cache = await caches.open(cacheName);
+    return await cache.match(request) || fetch(event.request);
 }
 
-async function onMessage(event) {
-    if (event.data !== 'receive-webshare') {
-        return;
-    }
+// Keep each shared PDF in memory only until its own window picks it up.
+const shares = new Map();
+async function receiveShare(request) {
+    const file = (await request.formData()).get('pdfs');
+    const target = new URL(baseUrl);
+    if (!(file instanceof File)) return { response: Response.redirect(target, 303) };
 
-    let payload = null;
-
-    if (webShareFormData !== undefined && webShareFormData !== null) {
-        const filesStringified = [];
-
-        for (const file of webShareFormData.getAll('pdfs')) {
-
-            const fileStringified = {
-                name: file.name,
-                lastModified: file.lastModified,
-                size: file.size,
-                type: file.type,
-                data: (await readAsDataURLAsync(file)).toString()
-            };
-
-            filesStringified.push(fileStringified);
+    const id = crypto.randomUUID();
+    target.searchParams.set('shared', id);
+    const delivered = new Promise(resolve => {
+        function finish() {
+            clearTimeout(timeout);
+            shares.delete(id);
+            resolve();
         }
-
-        payload = {
-            title: webShareFormData.get('title'),
-            text: webShareFormData.get('text'),
-            url: webShareFormData.get('url'),
-            files: filesStringified,
-        };
-    }
-
-    const response = {
-        type: 'receive-webshare',
-        payload: payload
-    };
-
-    event.source.postMessage(response);
-
-    webShareFormData = null;
+        const timeout = setTimeout(finish, 60000);
+        shares.set(id, { file, finish });
+    });
+    return { response: Response.redirect(target, 303), delivered };
 }

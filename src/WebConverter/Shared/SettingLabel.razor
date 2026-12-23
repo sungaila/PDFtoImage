@@ -1,0 +1,18 @@
+<span class="setting-label">
+    <label for="@For">@Text</label>
+    <button type="button" class="help-button" aria-label="Help for @Text"
+            aria-expanded="false" aria-controls="@(For + "-help")">
+        <span class="oi oi-info" aria-hidden="true"></span>
+    </button>
+    <span class="setting-help" id="@(For + "-help")" hidden>
+        <span id="@(For + "-hint")">@Hint</span>
+        <code>@Example</code>
+    </span>
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string For { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter, EditorRequired] public string Hint { get; set; } = "";
+    [Parameter, EditorRequired] public string Example { get; set; } = "";
+}

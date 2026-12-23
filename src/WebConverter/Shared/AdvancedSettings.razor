@@ -1,0 +1,117 @@
+@using PDFtoImage.WebConverter.Models
+
+<fieldset>
+    <legend>Size &amp; rotation</legend>
+    <div class="field-grid">
+        <div>
+            <SettingLabel For="width" Text="Width (px)" Hint="Set the width before rotation, or leave both dimensions blank to use DPI." Example="@Sample.Option(nameof(RenderOptions.Width))" />
+            <InputNumber @bind-Value="Model.Width" id="width" class="form-control" aria-describedby="width-hint" min="1" placeholder="Auto" />
+        </div>
+        <div>
+            <SettingLabel For="height" Text="Height (px)" Hint="Set the height before rotation, or leave both dimensions blank to use DPI." Example="@Sample.Option(nameof(RenderOptions.Height))" />
+            <InputNumber @bind-Value="Model.Height" id="height" class="form-control" aria-describedby="height-hint" min="1" placeholder="Auto" />
+        </div>
+        <div>
+            <SettingLabel For="dpi" Text="DPI" Hint="Dots per inch control resolution when both width and height are blank. Use 72 for one pixel per PDF point." Example="@Sample.Option(nameof(RenderOptions.Dpi))" />
+            <InputNumber @key="Model.UseDpi" @bind-Value="Model.Dpi" id="dpi" class="form-control" aria-describedby="dpi-hint" required min="1" disabled="@(!Model.UseDpi)" />
+        </div>
+        <div>
+            <SettingLabel For="rotation" Text="Rotation" Hint="Rotate the image clockwise in 90° steps." Example="@Sample.Option(nameof(RenderOptions.Rotation))" />
+            <InputSelect @bind-Value="Model.Rotation" id="rotation" class="form-select" aria-describedby="rotation-hint">
+                <option value="Rotate0">0°</option>
+                <option value="Rotate90">90°</option>
+                <option value="Rotate180">180°</option>
+                <option value="Rotate270">270°</option>
+            </InputSelect>
+        </div>
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.WithAspectRatio" id="withAspectRatio" class="form-check-input" aria-describedby="withAspectRatio-hint" disabled="@((Model.Width == null) == (Model.Height == null))" />
+        <SettingLabel For="withAspectRatio" Text="Keep aspect ratio" Hint="Set just one dimension to calculate the other from the original proportions." Example="@Sample.Option(nameof(RenderOptions.WithAspectRatio))" />
+    </div>
+</fieldset>
+<fieldset>
+    <legend>Rendering</legend>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.UseTiling" id="useTiling" class="form-check-input" aria-describedby="useTiling-hint" />
+        <SettingLabel For="useTiling" Text="Tiled rendering" Hint="Render in smaller sections and merge them. This can prevent missing text and other problems at high resolutions." Example="@Sample.Option(nameof(RenderOptions.UseTiling))" />
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.WithAnnotations" id="withAnnotations" class="form-check-input" aria-describedby="withAnnotations-hint" />
+        <SettingLabel For="withAnnotations" Text="Annotations" Hint="Include PDF annotations such as highlights and notes." Example="@Sample.Option(nameof(RenderOptions.WithAnnotations))" />
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.WithFormFill" id="withFormFill" class="form-check-input" aria-describedby="withFormFill-hint" />
+        <SettingLabel For="withFormFill" Text="Form fill" Hint="Show interactive form fields and their filled-in values." Example="@Sample.Option(nameof(RenderOptions.WithFormFill))" />
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.Grayscale" id="grayscale" class="form-check-input" aria-describedby="grayscale-hint" />
+        <SettingLabel For="grayscale" Text="Grayscale" Hint="Render page content in shades of gray." Example="@Sample.Option(nameof(RenderOptions.Grayscale))" />
+    </div>
+</fieldset>
+<fieldset>
+    <legend>Anti-aliasing</legend>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.AntiAliasingText" id="antiAliasingText" class="form-check-input" aria-describedby="antiAliasingText-hint" />
+        <SettingLabel For="antiAliasingText" Text="Text" Hint="Smooth the edges of letters and numbers." Example="@Sample.Option(nameof(RenderOptions.AntiAliasing))" />
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.AntiAliasingImages" id="antiAliasingImages" class="form-check-input" aria-describedby="antiAliasingImages-hint" />
+        <SettingLabel For="antiAliasingImages" Text="Images" Hint="Smooth embedded images when they are resized." Example="@Sample.Option(nameof(RenderOptions.AntiAliasing))" />
+    </div>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.AntiAliasingPaths" id="antiAliasingPaths" class="form-check-input" aria-describedby="antiAliasingPaths-hint" />
+        <SettingLabel For="antiAliasingPaths" Text="Paths" Hint="Smooth lines and curves in vector graphics." Example="@Sample.Option(nameof(RenderOptions.AntiAliasing))" />
+    </div>
+</fieldset>
+<fieldset>
+    <legend>Background</legend>
+    <div class="field-grid">
+        <div>
+            <SettingLabel For="backgroundColor" Text="Color" Hint="Fill the area behind page content with this color." Example="@Sample.Option(nameof(RenderOptions.BackgroundColor))" />
+            <InputText @bind-Value="Model.BackgroundColor" type="color" id="backgroundColor" class="form-control form-control-color w-100" aria-describedby="backgroundColor-hint" />
+        </div>
+        <div>
+            <SettingLabel For="opacity" Text="Opacity" Hint="0 is transparent and 255 is opaque. Use PNG or WebP to keep transparency." Example="@Sample.Option(nameof(RenderOptions.BackgroundColor))" />
+            <InputNumber @bind-Value="Model.Opacity" id="opacity" class="form-control" aria-describedby="opacity-hint" min="0" max="255" required />
+        </div>
+    </div>
+</fieldset>
+<fieldset>
+    <legend>Crop &amp; margins</legend>
+    <div class="check">
+        <InputCheckbox @bind-Value="Model.UseBounds" id="boundsText" class="form-check-input" aria-describedby="boundsText-hint" />
+        <SettingLabel For="boundsText" Text="Custom bounds" Hint="Select a rectangle in PDF points. Use a smaller rectangle to crop the page or extend it to add margins." Example="@Sample.Option(nameof(RenderOptions.Bounds))" />
+    </div>
+    @if (Model.UseBounds)
+    {
+        <div class="field-grid">
+            <div>
+                <SettingLabel For="boundsX" Text="Left (pt)" Hint="Horizontal offset from the left edge. Negative values add a left margin." Example="@Sample.Option(nameof(RenderOptions.Bounds))" />
+                <InputNumber @bind-Value="Model.BoundsX" id="boundsX" class="form-control" aria-describedby="boundsX-hint" step="any" required />
+            </div>
+            <div>
+                <SettingLabel For="boundsY" Text="Top (pt)" Hint="Vertical offset from the top edge. Negative values add a top margin." Example="@Sample.Option(nameof(RenderOptions.Bounds))" />
+                <InputNumber @bind-Value="Model.BoundsY" id="boundsY" class="form-control" aria-describedby="boundsY-hint" step="any" required />
+            </div>
+            <div>
+                <SettingLabel For="boundsWidth" Text="Crop width (pt)" Hint="Width of the selected rectangle in PDF points." Example="@Sample.Option(nameof(RenderOptions.Bounds))" />
+                <InputNumber @bind-Value="Model.BoundsWidth" id="boundsWidth" class="form-control" aria-describedby="boundsWidth-hint" step="any" min="0.000001" required />
+            </div>
+            <div>
+                <SettingLabel For="boundsHeight" Text="Crop height (pt)" Hint="Height of the selected rectangle in PDF points." Example="@Sample.Option(nameof(RenderOptions.Bounds))" />
+                <InputNumber @bind-Value="Model.BoundsHeight" id="boundsHeight" class="form-control" aria-describedby="boundsHeight-hint" step="any" min="0.000001" required />
+            </div>
+        </div>
+        <div class="check">
+            <InputCheckbox @bind-Value="Model.DpiRelativeToBounds" id="dpiRelativeToBounds" class="form-check-input" aria-describedby="dpiRelativeToBounds-hint" />
+            <SettingLabel For="dpiRelativeToBounds" Text="DPI relative to bounds" Hint="Use the selected rectangle for resolution and aspect ratio calculations." Example="@Sample.Option(nameof(RenderOptions.DpiRelativeToBounds))" />
+        </div>
+    }
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public RenderRequest Model { get; set; } = default!;
+
+    private CodeSample Sample => new(Model);
+}

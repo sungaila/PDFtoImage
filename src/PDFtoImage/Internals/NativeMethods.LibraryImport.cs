@@ -3,16 +3,37 @@ using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if BROWSER
+// PDFium uses 32-bit unsigned long on wasm32. The Mono interpreter requires
+// the scalar type at the native boundary in builds without marshal-ilgen.
+using PdfiumULong = System.UInt32;
+#else
+using PdfiumULong = System.Runtime.InteropServices.CULong;
+#endif
 
 namespace PDFtoImage.Internals
 {
     internal static partial class NativeMethods
     {
+        private static PdfiumULong ToPdfiumULong(nuint value) =>
+#if BROWSER
+            checked((uint)value);
+#else
+            new(value);
+#endif
+
+        private static ulong FromPdfiumULong(PdfiumULong value) =>
+#if BROWSER
+            value;
+#else
+            value.Value.ToUInt64();
+#endif
+
         public static bool Bitmap_FillRect(IntPtr bitmapHandle, int left, int top, int width, int height, uint color)
         {
             lock (LockString)
             {
-                return Imports.FPDFBitmap_FillRect(bitmapHandle, left, top, width, height, new CULong(color)) != 0;
+                return Imports.FPDFBitmap_FillRect(bitmapHandle, left, top, width, height, ToPdfiumULong(color)) != 0;
             }
         }
 
@@ -25,12 +46,12 @@ namespace PDFtoImage.Internals
         }
 
         private static FPDF_ERR GetLastErrorCore()
-            => (FPDF_ERR)checked((uint)Imports.FPDF_GetLastError().Value.ToUInt64());
+            => (FPDF_ERR)checked((uint)FromPdfiumULong(Imports.FPDF_GetLastError()));
 
         private unsafe static IntPtr CreateAvailFileAccessState(long length, int id)
         {
-            delegate* unmanaged[Cdecl]<IntPtr, CULong, IntPtr, CULong, int> getBlock = &FPDF_GetBlock;
-            var access = new FPDF_FILEACCESS(new CULong(checked((nuint)length)), getBlock, id);
+            delegate* unmanaged[Cdecl]<IntPtr, PdfiumULong, IntPtr, PdfiumULong, int> getBlock = &FPDF_GetBlock;
+            var access = new FPDF_FILEACCESS(ToPdfiumULong(checked((nuint)length)), getBlock, id);
 
             var fileAccessState = Marshal.AllocHGlobal(sizeof(FPDF_FILEACCESS));
 
@@ -71,15 +92,15 @@ namespace PDFtoImage.Internals
         private static void FX_AddSegment(IntPtr param, nuint offset, nuint size) { }
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        private static int FPDF_GetBlock(IntPtr param, CULong position, IntPtr buffer, CULong size)
+        private static int FPDF_GetBlock(IntPtr param, PdfiumULong position, IntPtr buffer, PdfiumULong size)
         {
             byte[]? rentedBuffer = null;
 
             try
             {
                 var streamId = checked((int)param.ToInt64());
-                var nativePosition = position.Value.ToUInt64();
-                var nativeSize = size.Value.ToUInt64();
+                var nativePosition = FromPdfiumULong(position);
+                var nativeSize = FromPdfiumULong(size);
 
                 if (nativePosition > long.MaxValue)
                     return 0;
@@ -202,7 +223,7 @@ namespace PDFtoImage.Internals
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-            public static partial int FPDFBitmap_FillRect(IntPtr bitmapHandle, int left, int top, int width, int height, CULong color);
+            public static partial int FPDFBitmap_FillRect(IntPtr bitmapHandle, int left, int top, int width, int height, PdfiumULong color);
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -210,7 +231,7 @@ namespace PDFtoImage.Internals
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-            public static partial CULong FPDF_GetLastError();
+            public static partial PdfiumULong FPDF_GetLastError();
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -254,10 +275,10 @@ namespace PDFtoImage.Internals
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        public unsafe readonly struct FPDF_FILEACCESS(CULong m_FileLen, delegate* unmanaged[Cdecl]<IntPtr, CULong, IntPtr, CULong, int> m_GetBlock, IntPtr m_Param)
+        public unsafe readonly struct FPDF_FILEACCESS(PdfiumULong m_FileLen, delegate* unmanaged[Cdecl]<IntPtr, PdfiumULong, IntPtr, PdfiumULong, int> m_GetBlock, IntPtr m_Param)
         {
-            private readonly CULong m_FileLen = m_FileLen;
-            private readonly delegate* unmanaged[Cdecl]<IntPtr, CULong, IntPtr, CULong, int> m_GetBlock = m_GetBlock;
+            private readonly PdfiumULong m_FileLen = m_FileLen;
+            private readonly delegate* unmanaged[Cdecl]<IntPtr, PdfiumULong, IntPtr, PdfiumULong, int> m_GetBlock = m_GetBlock;
             private readonly IntPtr m_Param = m_Param;
         }
 

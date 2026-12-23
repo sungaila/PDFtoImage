@@ -1,149 +1,81 @@
-﻿using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.AspNetCore.Components.Forms;
 using SkiaSharp;
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.IO;
 
 namespace PDFtoImage.WebConverter.Models
 {
-    public class RenderRequest : IDisposable
+    public sealed class RenderRequest : IDisposable
     {
-        public static readonly SKEncodedImageFormat[] FormatWhitelist =
-        [
-            SKEncodedImageFormat.Png,
-            SKEncodedImageFormat.Jpeg,
-            SKEncodedImageFormat.Webp
-        ];
-
-        private bool disposedValue;
-
         [Required(ErrorMessage = "Select a PDF file to convert.")]
         public IBrowserFile? File { get; set; }
-
+        public MemoryStream? Input { get; set; }
         public string? Password { get; set; }
 
-        [Required]
+        [Range(1, int.MaxValue, ErrorMessage = "Page must be at least 1.")]
+        public int Page { get; set; } = 1;
+        public int PageIndex => Page - 1;
+
         public SKEncodedImageFormat Format { get; set; } = SKEncodedImageFormat.Png;
 
-        [Required]
-        [Range(0, 100, ErrorMessage = "Quality invalid (1-100).")]
         public int Quality { get; set; } = 100;
+        [Range(0, 100, ErrorMessage = "JPEG quality must be between 0 and 100.")]
+        public int EncodingQuality => Format == SKEncodedImageFormat.Jpeg ? Quality : 100;
 
-        [Range(1, int.MaxValue, ErrorMessage = "Width invalid (≥0).")]
-        public int? Width { get; set; } = null;
+        [Range(1, int.MaxValue, ErrorMessage = "Width must be at least 1 pixel.")]
+        public int? Width { get; set; }
 
-        [Range(1, int.MaxValue, ErrorMessage = "Height invalid (≥0).")]
-        public int? Height { get; set; } = null;
+        [Range(1, int.MaxValue, ErrorMessage = "Height must be at least 1 pixel.")]
+        public int? Height { get; set; }
 
-        [Required]
-        [Range(1, int.MaxValue, ErrorMessage = "DPI invalid (≥0).")]
         public int Dpi { get; set; } = 300;
+        public bool UseDpi => Width == null && Height == null;
+        [Range(1, int.MaxValue, ErrorMessage = "DPI must be at least 1.")]
+        public int EffectiveDpi => UseDpi ? Dpi : new RenderOptions().Dpi;
 
-        [Required]
-        [Range(0, int.MaxValue, ErrorMessage = "Page number invalid (≥0).")]
-        public int Page { get; set; } = 0;
-
-        [Required]
         public bool WithAnnotations { get; set; } = true;
-
-        [Required]
         public bool WithFormFill { get; set; } = true;
-
-        [Required]
-        public bool Grayscale { get; set; } = false;
-
-        [Required]
+        public bool Grayscale { get; set; }
         public bool WithAspectRatio { get; set; } = true;
-
-        [Required]
         public bool AntiAliasingText { get; set; } = true;
-
-        [Required]
         public bool AntiAliasingImages { get; set; } = true;
-
-        [Required]
         public bool AntiAliasingPaths { get; set; } = true;
-
-        [Required]
         public string BackgroundColor { get; set; } = "#FFFFFF";
 
-        [Range(byte.MinValue, byte.MaxValue, ErrorMessage = "Opacity invalid (0-255).")]
+        [Range(0, 255, ErrorMessage = "Opacity must be between 0 and 255.")]
         public int Opacity { get; set; } = 255;
 
-        [Required]
-        public PdfRotation Rotation { get; set; } = PdfRotation.Rotate0;
-
-        [Required]
-        public bool UseBounds { get; set; } = false;
-
-        [Required]
-        [Range(float.MinValue, float.MaxValue)]
-        public float BoundsX { get; set; } = 0f;
-
-        [Required]
-        [Range(float.MinValue, float.MaxValue)]
-        public float BoundsY { get; set; } = 0f;
-
-        [Required]
-        [Range(float.MinValue, float.MaxValue)]
-        public float BoundsWidth { get; set; } = 1000f;
-
-        [Required]
-        [Range(float.MinValue, float.MaxValue)]
-        public float BoundsHeight { get; set; } = 1000f;
-
+        public PdfRotation Rotation { get; set; }
+        public bool UseBounds { get; set; }
+        public float BoundsX { get; set; }
+        public float BoundsY { get; set; }
+        public float BoundsWidth { get; set; } = 1000;
+        public float BoundsHeight { get; set; } = 1000;
         public bool UseTiling { get; set; } = true;
+        public bool DpiRelativeToBounds { get; set; }
 
-        public bool DpiRelativeToBounds { get; set; } = false;
+        public RenderOptions Options => new(
+            Dpi: EffectiveDpi,
+            Width: Width,
+            Height: Height,
+            WithAnnotations: WithAnnotations,
+            WithFormFill: WithFormFill,
+            WithAspectRatio: WithAspectRatio,
+            Rotation: Rotation,
+            AntiAliasing: (AntiAliasingText ? PdfAntiAliasing.Text : 0)
+                | (AntiAliasingImages ? PdfAntiAliasing.Images : 0)
+                | (AntiAliasingPaths ? PdfAntiAliasing.Paths : 0),
+            BackgroundColor: SKColor.Parse(BackgroundColor).WithAlpha((byte)Opacity),
+            Bounds: UseBounds ? new RectangleF(BoundsX, BoundsY, BoundsWidth, BoundsHeight) : null,
+            UseTiling: UseTiling,
+            DpiRelativeToBounds: UseBounds && DpiRelativeToBounds,
+            Grayscale: Grayscale);
 
-        public static string GetRotationLocalized(PdfRotation rotation) => rotation switch
-        {
-            PdfRotation.Rotate0 => "0°",
-            PdfRotation.Rotate90 => "90°",
-            PdfRotation.Rotate180 => "180°",
-            PdfRotation.Rotate270 => "270°",
-            _ => throw new ArgumentOutOfRangeException(nameof(rotation))
-        };
+        public string Extension => Format.ToString().ToLowerInvariant();
+        public string MimeType => $"image/{Extension}";
 
-        public static string GetMimeType(SKEncodedImageFormat format) => format switch
-        {
-            SKEncodedImageFormat.Png => "image/png",
-            SKEncodedImageFormat.Jpeg => "image/jpeg",
-            SKEncodedImageFormat.Webp => "image/webp",
-            _ => throw new ArgumentOutOfRangeException(nameof(format))
-        };
-
-        public static string GetOutputFileName(RenderRequest model) => $"{model.File!.Name}.{model.Format.ToString().ToLowerInvariant()}";
-
-        public Stream? Input { get; set; }
-
-        public Stream? Output { get; set; }
-
-        public override string ToString()
-        {
-            return $"{nameof(RenderRequest)} {nameof(File)}={File?.Name ?? "<null>"}, {nameof(Password)}={(!string.IsNullOrEmpty(Password) ? "<password>" : "<null>")}, {nameof(Page)}={Page}, {nameof(Format)}={Format}, {nameof(Quality)}={Quality}, {nameof(Width)}={(Width != null ? Width.Value : "<null>")}, {nameof(Height)}={(Height != null ? Height.Value : "<null>")}, {nameof(Dpi)}={Dpi}, {nameof(Rotation)}={Rotation}, {nameof(WithAspectRatio)}={WithAspectRatio}, {nameof(WithAnnotations)}={WithAnnotations}, {nameof(WithFormFill)}={WithFormFill}, {nameof(Grayscale)}={Grayscale}";
-        }
-
-        protected virtual void Dispose(bool disposing)
-        {
-            if (!disposedValue)
-            {
-                if (disposing)
-                {
-                    Input?.Dispose();
-                    Input = null;
-                    Output?.Dispose();
-                    Output = null;
-                }
-
-                disposedValue = true;
-            }
-        }
-
-        public void Dispose()
-        {
-            Dispose(disposing: true);
-            GC.SuppressFinalize(this);
-        }
+        public void Dispose() => Input?.Dispose();
     }
 }

@@ -1,13 +1,19 @@
 ﻿@inherits LayoutComponentBase
 
+<a href="#main" class="visually-hidden-focusable skip-link"
+   @onclick:preventDefault @onclick="async () => await main.FocusAsync()">Skip to content</a>
 <div class="page">
 	<div class="sidebar">
 		<NavMenu />
 	</div>
 
-	<main>
+	<main id="main" tabindex="-1" @ref="main">
 		<article class="content px-4">
 			@Body
 		</article>
 	</main>
 </div>
+
+@code {
+    private ElementReference main;
+}
