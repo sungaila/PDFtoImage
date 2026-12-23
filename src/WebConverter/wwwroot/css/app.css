@@ -8,8 +8,11 @@ h1:focus {
     outline: none;
 }
 
-a, .btn-link {
-    color: #0071c1;
+.skip-link {
+    position: absolute;
+    z-index: 1090;
+    padding: .75rem;
+    background: var(--bs-body-bg);
 }
 
 .btn-primary {
@@ -18,16 +21,17 @@ a, .btn-link {
     border-color: #1861ac;
 }
 
+[data-bs-theme="dark"] .btn-outline-success {
+    --bs-btn-color: var(--bs-success-text-emphasis);
+    --bs-btn-border-color: var(--bs-success-text-emphasis);
+}
+
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
     box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
 }
 
 .content {
     padding-top: 1.1rem;
-}
-
-.valid.modified:not([type=checkbox]) {
-    outline: 1px solid #26b050;
 }
 
 .invalid {
@@ -40,6 +44,7 @@ a, .btn-link {
 
 #blazor-error-ui {
     background: lightyellow;
+    color: #212529;
     bottom: 0;
     box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
     display: none;

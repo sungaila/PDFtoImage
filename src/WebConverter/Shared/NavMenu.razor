@@ -4,13 +4,13 @@
 <div class="top-row navbar navbar-dark">
 	<div class="container-fluid">
 		<a class="navbar-brand" href=""><img src="icon-512.png" alt="PDFtoImage Logo" style="width: 32px; height: 32px;"> PDFtoImage Web Converter</a>
-		<button type="button" title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+		<button type="button" aria-label="Navigation menu" aria-controls="navigation" aria-expanded="@(collapseNavMenu ? "false" : "true")" class="navbar-toggler" @onclick="ToggleNavMenu">
 			<span class="navbar-toggler-icon"></span>
 		</button>
 	</div>
 </div>
 
-<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
+<div id="navigation" class="@NavMenuCssClass nav-scrollable" @onclick="CloseNavMenu">
 	<nav class="flex-column">
 		<div class="nav-item px-3">
 			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="" Match="NavLinkMatch.All">
@@ -33,27 +33,33 @@
 			</NavLink>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important; cursor: pointer !important; user-select: none;" @onclick="ToggleTheme">
+			<button class="nav-link" type="button" @onclick="ToggleTheme" @onclick:stopPropagation>
 				<span class="oi oi-lightbulb" aria-hidden="true"></span> Toggle theme
-			</NavLink>
+			</button>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="@GitHubUrl" target="_blank">GitHub</NavLink>
+			<a class="nav-link" href="@GitHubUrl" target="_blank" rel="noopener">GitHub @ExternalIcon</a>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="@ReleaseUrl" target="_blank">@SemanticVersion</NavLink>
+			<a class="nav-link" href="@ReleaseUrl" target="_blank" rel="noopener"><span class="visually-hidden">Release </span>@SemanticVersion @ExternalIcon</a>
 		</div>
 		@if (!string.IsNullOrEmpty(CommitId))
 		{
 			<div class="nav-item px-3">
-				<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="@CommitUrl" title="@CommitId" target="_blank">@CommitIdShort</NavLink>
+				<a class="nav-link" href="@CommitUrl" title="@CommitId" target="_blank" rel="noopener"><span class="visually-hidden">Commit </span>@CommitIdShort @ExternalIcon</a>
 			</div>
 		}
+		<div class="nav-item px-3">
+			<a class="nav-link" href="https://www.georgenburg.de/" target="_blank" rel="noopener">Georgenburg @ExternalIcon</a>
+		</div>
 	</nav>
 </div>
 
 @code {
 	private bool collapseNavMenu = true;
+	private static RenderFragment ExternalIcon => @<span class="external"><span class="oi oi-external-link" aria-hidden="true"></span><span class="visually-hidden"> (opens in a new tab)</span></span>;
+
+	private void CloseNavMenu() => collapseNavMenu = true;
 
 	private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
 

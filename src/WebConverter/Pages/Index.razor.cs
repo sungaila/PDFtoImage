@@ -1,346 +1,353 @@
-﻿using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
-using PatrickJahr.Blazor.WebShare.Models;
-using PDFtoImage.WebConverter.Client;
+using PDFtoImage.Exceptions;
 using PDFtoImage.WebConverter.Models;
 using SkiaSharp;
 using System;
 using System.Drawing;
-using System.Globalization;
 using System.IO;
-using System.Linq;
-using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PDFtoImage.WebConverter.Pages
 {
-    public partial class Index : IDisposable
+    public partial class Index : IAsyncDisposable
     {
-        private DotNetObjectReference<Index>? _objRef;
+        [Inject] private ILogger<Index> Logger { get; set; } = default!;
+        private const long MaxAllowedSize = 250_000_000;
+        private const string PageCountUnavailable = "Page count and dimensions are unavailable. You can still try converting the selected page.";
+        private RenderRequest Model { get; set; } = new();
+        private EditContext form = default!;
+        private CodeSample Sample => new(Model);
+        private ElementReference host, preview, previewTitle;
+        private IJSObjectReference? module;
+        private CancellationTokenSource? fileRead;
+        private int? pageCount;
+        private SizeF? pageSize;
+        private string? metadataWarning, error, status, copyStatus;
+        private bool reading, rendering, showPassword, showResult;
+        private ImageResult? result;
 
-        public RenderRequest Model { get; set; } = new();
+        private sealed record ImageResult(string Url, string Name, string Description, bool Shareable);
 
-        public bool IsWebShareSupported { get; private set; } = false;
+        protected override void OnInitialized() => BindForm();
 
-        public bool IsLoading { get; private set; }
-
-        public Exception? LastException { get; private set; }
+        private void BindForm()
+        {
+            form = new EditContext(Model);
+            // Refresh the combined example when a field in the advanced component changes.
+            form.OnFieldChanged += (_, _) =>
+            {
+                copyStatus = null;
+                StateHasChanged();
+            };
+        }
 
         protected override async Task OnAfterRenderAsync(bool firstRender)
         {
-            if (!firstRender)
-                return;
-
-            await SetupDotNetHelper();
-        }
-
-        protected override async Task OnInitializedAsync()
-        {
-            Program.FilesHandled -= OnFilesHandled;
-            Program.FilesHandled += OnFilesHandled;
-
-            IsWebShareSupported = await WebShareService.IsSupportedAsync();
-
-            await base.OnInitializedAsync();
-        }
-
-        private async Task SetupDotNetHelper()
-        {
-            _objRef = DotNetObjectReference.Create(this);
             try
             {
-                await JS.InvokeAsync<string>("setDotNetHelper", _objRef);
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private async void OnFilesHandled(object? sender, Program.HandledFileEventArgs args)
-        {
-            if (args.File == null)
-                return;
-
-            SetFile(
-                new DummyFile(
-                    await args.File.GetNameAsync(),
-                    await args.File.GetLastModifiedAsync(),
-                    (long)await args.File.GetSizeAsync(),
-                    await args.File.GetTypeAsync()
-                ),
-                new MemoryStream(await args.File.ArrayBufferAsync())
-            );
-        }
-
-        private void SetFile(DummyFile file, Stream stream)
-        {
-            if (file == null)
-                return;
-
-            Model.File = file;
-            Model.Input = stream;
-
-            StateHasChanged();
-        }
-
-        private async Task OnInputFileChange(InputFileChangeEventArgs e)
-        {
-            Model.File = e.File;
-            Model.Input?.Dispose();
-            Model.Input = null;
-            Model.Output?.Dispose();
-            Model.Output = null;
-
-            try
-            {
-                await JS.InvokeVoidAsync("resetImage", "outputImage");
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private async Task SetImage()
-        {
-            if (Model.Output == null)
-            {
-                try
+                if (firstRender)
                 {
-                    await JS.InvokeVoidAsync("resetImage", "outputImage");
+                    module = await JS.InvokeAsync<IJSObjectReference>("import", "./conversion.js");
+                    await module.InvokeVoidAsync("connect", host);
                 }
-                catch (Exception)
+
+                if (showResult && result != null)
                 {
+                    showResult = false;
+                    await module!.InvokeVoidAsync("reveal", preview, previewTitle);
                 }
-                return;
             }
-
-            Model.Output.Position = 0;
-            using var fs = new MemoryStream();
-            await Model.Output.CopyToAsync(fs);
-            fs.Position = 0;
-
-            using var streamRef = new DotNetStreamReference(fs);
-            try
+            catch (JSException ex)
             {
-                await JS.InvokeVoidAsync("setImage", "outputImage", RenderRequest.GetMimeType(Model.Format), streamRef);
-            }
-            catch (Exception)
-            {
+                Logger.LogWarning(ex, "Failed to initialize the converter or show the preview.");
+                error = firstRender ? "Could not load the converter. Reload the page." : "Preview unavailable. You can still download the image.";
+                StateHasChanged();
             }
         }
 
-        private async Task Reset()
+        private static string Expanded(bool open) => open ? "true" : "false";
+
+        private void TogglePassword() => showPassword = !showPassword;
+
+        private void ClearResult()
         {
+            result = null;
+            showResult = false;
+            status = null;
+            error = null;
+            try
+            {
+                if (module is IJSInProcessObjectReference js)
+                    js.InvokeVoid("clearImage");
+            }
+            catch (JSException ex)
+            {
+                Logger.LogWarning(ex, "Could not release the previous preview.");
+            }
+        }
+
+        private void Reset()
+        {
+            fileRead?.Cancel();
             Model.Dispose();
             Model = new();
-            LastException = null;
+            BindForm();
+            reading = rendering = showPassword = false;
+            pageCount = null;
+            pageSize = null;
+            metadataWarning = copyStatus = null;
+            ClearResult();
+        }
+
+        private async Task SelectFile(InputFileChangeEventArgs selection)
+        {
+            fileRead?.Cancel();
+            using var pending = new CancellationTokenSource();
+            fileRead = pending;
+            var token = pending.Token;
+            ClearResult();
+            rendering = false;
+            Model.Input?.Dispose();
+            Model.Input = null;
+            if (Model.File != null)
+            {
+                Model.Password = null;
+                showPassword = false;
+            }
+            Model.File = selection.File;
+            Model.Page = 1;
+            pageCount = null;
+            pageSize = null;
+            metadataWarning = copyStatus = null;
+            reading = true;
+
+            var input = new MemoryStream();
             try
             {
-                await JS.InvokeVoidAsync("resetImage", "outputImage");
+                await using var source = selection.File.OpenReadStream(MaxAllowedSize, token);
+                input.Capacity = (int)selection.File.Size;
+                await source.CopyToAsync(input, token);
+                token.ThrowIfCancellationRequested();
+                Model.Input = input;
+                ReadMetadata();
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                // A newer selection or reset owns the form now.
             }
             catch (Exception)
             {
-            }
-        }
-
-        private const long MaxAllowedSize = 250 * 1000 * 1000;
-
-        private async Task Submit()
-        {
-            SKBitmap? bitmap = null;
-
-            try
-            {
-                IsLoading = true;
-                LastException = null;
-
-                Model.Output?.Dispose();
-                Model.Output = new MemoryStream();
-
-                if (Model.Input == null)
-                {
-                    Model.Input = new MemoryStream();
-                    await Model.File!.OpenReadStream(MaxAllowedSize).CopyToAsync(Model.Input);
-                }
-
-                Model.Input.Position = 0;
-                bool encodeSuccess = false;
-                PdfAntiAliasing antiAliasing = default;
-                var backgroundColor = SKColors.White;
-
-                if (Model.AntiAliasingText)
-                    antiAliasing |= PdfAntiAliasing.Text;
-                if (Model.AntiAliasingImages)
-                    antiAliasing |= PdfAntiAliasing.Images;
-                if (Model.AntiAliasingPaths)
-                    antiAliasing |= PdfAntiAliasing.Paths;
-
-                if (Model.BackgroundColor != null && Model.BackgroundColor.StartsWith('#') && uint.TryParse(Model.BackgroundColor[1..], NumberStyles.HexNumber, null, out var parsed))
-                {
-                    parsed += (uint)(Model.Opacity << 24);
-                    backgroundColor = (SKColor)parsed;
-                }
-
-                await Task.Factory.StartNew(() =>
-                {
-                    if (!Model.UseBounds)
-                    {
-                        var pageSize = PDFtoImage.Conversion.GetPageSize(Model.Input, Model.Page, true, !string.IsNullOrEmpty(Model.Password) ? Model.Password : null);
-                        Model.BoundsWidth = pageSize.Width;
-                        Model.BoundsHeight = pageSize.Height;
-                    }
-
-                    bitmap = PDFtoImage.Conversion.ToImage(
-                        Model.Input,
-                        Model.Page,
-                        leaveOpen: true,
-                        password: !string.IsNullOrEmpty(Model.Password) ? Model.Password : null,
-                        new RenderOptions(
-                            Dpi: Model.Dpi,
-                            Width: Model.Width,
-                            Height: Model.Height,
-                            WithAnnotations: Model.WithAnnotations,
-                            WithFormFill: Model.WithFormFill,
-                            Grayscale: Model.Grayscale,
-                            WithAspectRatio: Model.WithAspectRatio,
-                            Rotation: Model.Rotation,
-                            AntiAliasing: antiAliasing,
-                            BackgroundColor: backgroundColor,
-                            Bounds: Model.UseBounds ? new RectangleF(Model.BoundsX, Model.BoundsY, Model.BoundsWidth, Model.BoundsHeight) : null,
-                            UseTiling: Model.UseTiling,
-                            DpiRelativeToBounds: Model.DpiRelativeToBounds
-                        )
-                    );
-                    encodeSuccess = bitmap!.Encode(Model.Output, Model.Format, Model.Quality);
-                }, TaskCreationOptions.LongRunning);
-
-                if (!encodeSuccess)
-                {
-                    Model.Output?.Dispose();
-                    Model.Output = null;
-                }
-
-                await SetImage();
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError(ex, "Failed to convert {Model}.", Model);
-                LastException = ex;
+                error = selection.File.Size > MaxAllowedSize
+                    ? "This file exceeds 250 MB. Choose a smaller PDF."
+                    : "Could not read the file. Please select it again.";
             }
             finally
             {
-                bitmap?.Dispose();
-                IsLoading = false;
+                if (Model.Input != input)
+                    input.Dispose();
+                if (fileRead == pending)
+                {
+                    reading = false;
+                    fileRead = null;
+                }
             }
         }
 
-        private async Task DownloadImage()
+        private string? Password => string.IsNullOrEmpty(Model.Password) ? null : Model.Password;
+
+        private void ReadMetadata()
         {
-            if (Model.Output == null)
+            if (Model.Input == null)
+                return;
+
+            pageCount = null;
+            pageSize = null;
+            metadataWarning = error = null;
+            try
+            {
+                Model.Input.Position = 0;
+                var count = Conversion.GetPageCount(Model.Input, leaveOpen: true, password: Password);
+                if (count > 0)
+                    pageCount = count;
+                else
+                    metadataWarning = PageCountUnavailable;
+            }
+            catch (PdfPasswordProtectedException)
+            {
+                showPassword = true;
+                metadataWarning = "Enter or check the PDF password to read page details.";
+            }
+            catch (Exception)
+            {
+                metadataWarning = PageCountUnavailable;
+            }
+            ReadPageSize();
+        }
+
+        private void ReadPageSize()
+        {
+            pageSize = null;
+            try
+            {
+                if (Model.Input == null || pageCount == null)
+                    return;
+
+                metadataWarning = null;
+                if (Model.Page < 1 || Model.Page > pageCount)
+                    return;
+
+                Model.Input.Position = 0;
+                pageSize = Conversion.GetPageSize(Model.Input, Model.PageIndex, leaveOpen: true, password: Password);
+            }
+            catch (Exception)
+            {
+                metadataWarning = $"Dimensions for page {Model.Page} are unavailable. You can still try converting this page.";
+            }
+            finally
+            {
+                if (!Model.UseBounds)
+                {
+                    Model.BoundsWidth = pageSize?.Width ?? 1000;
+                    Model.BoundsHeight = pageSize?.Height ?? 1000;
+                }
+            }
+        }
+
+        private async Task InvalidSubmit(EditContext context)
+        {
+            if (module == null)
                 return;
 
             try
             {
-                Model.Output.Position = 0;
-                using var fs = new MemoryStream();
-                await Model.Output.CopyToAsync(fs);
-                fs.Position = 0;
+                await module.InvokeVoidAsync("showInvalidField", host);
+            }
+            catch (JSException ex)
+            {
+                Logger.LogWarning(ex, "Could not focus the invalid field.");
+            }
+        }
 
-                using var streamRef = new DotNetStreamReference(fs);
-                await JS.InvokeVoidAsync("downloadFileFromStream", RenderRequest.GetOutputFileName(Model), RenderRequest.GetMimeType(Model.Format), streamRef);
+        private async Task Submit()
+        {
+            if (rendering || reading || Model.Input == null || module == null)
+                return;
+
+            if (Model.Page > pageCount)
+            {
+                error = $"Choose a page from 1 to {pageCount}.";
+                return;
+            }
+
+            ClearResult();
+            rendering = true;
+            var page = Model.Page;
+            var format = Model.Extension.ToUpperInvariant();
+            status = $"Converting page {page}.";
+            var input = Model.Input;
+            try
+            {
+                // Give the browser time to present the status before synchronous WASM rendering.
+                await module.InvokeVoidAsync("nextPaint");
+                if (input != Model.Input)
+                    return;
+
+                input.Position = 0;
+                using var output = new MemoryStream();
+                string description;
+                using (var bitmap = Conversion.ToImage(input, Model.PageIndex, leaveOpen: true,
+                    password: Password, options: Model.Options))
+                {
+                    if (!bitmap.Encode(output, Model.Format, Model.EncodingQuality))
+                        throw new InvalidOperationException("Could not encode the image. Try a different format or a smaller size.");
+
+                    description = $"Page {page} · {format} · {bitmap.Width} × {bitmap.Height} px";
+                }
+
+                output.Position = 0;
+                using var stream = new DotNetStreamReference(output, leaveOpen: true);
+                var name = $"{Model.File!.Name}.{Model.Extension}";
+                var url = await module.InvokeAsync<string?>("setImage", stream, name, Model.MimeType);
+                if (input != Model.Input || url == null)
+                    return;
+
+                var shareable = await module.InvokeAsync<bool>("canShare");
+                if (input != Model.Input)
+                    return;
+
+                result = new ImageResult(url, name, description, shareable);
+                status = $"Conversion complete. {description}. Download available.";
+                showResult = true;
             }
             catch (Exception ex)
             {
-                Logger.LogError(ex, "Failed to download {Model}.", Model);
+                if (input != Model.Input)
+                    return;
+                status = null;
+                var message = ex switch
+                {
+                    PdfPageNotFoundException => $"{ex.Message} Try another page.",
+                    PdfPasswordProtectedException => "Enter or check the PDF password and try again.",
+                    JSException => "Could not prepare the image for preview. Try a smaller output size.",
+                    _ => ex.Message
+                };
+                error = $"Could not convert page {page} to {format} ({ex.GetType().Name}). {message}";
+                if (ex is PdfPasswordProtectedException)
+                    showPassword = true;
+            }
+            finally
+            {
+                if (input == Model.Input)
+                    rendering = false;
             }
         }
 
         private async Task ShareImage()
         {
-            if (Model.Output == null)
-                return;
-
             try
             {
-                Model.Output.Position = 0;
-                using var fs = new MemoryStream();
-                await Model.Output.CopyToAsync(fs);
-                fs.Position = 0;
-
-                using var streamRef = new DotNetStreamReference(fs);
-
-                var file = await JS.InvokeAsync<IJSObjectReference>("createFileFromStream", RenderRequest.GetOutputFileName(Model), RenderRequest.GetMimeType(Model.Format), streamRef);
-                var data = new WebShareDataModel
-                {
-                    Files = [file]
-                };
-
-                if (!await WebShareService.CanShareAsync(data))
-                {
-                    Logger.LogWarning("Cannot web share {Model}.", Model);
-                    return;
-                }
-
-                await WebShareService.ShareAsync(data);
+                await module!.InvokeVoidAsync("share");
             }
-            catch (Exception ex)
+            catch (JSException)
             {
-                Logger.LogError(ex, "Failed to web share {Model}.", Model);
+                error = "Could not share the image. Download it instead.";
             }
         }
 
-        [JSInvokable]
-        public async Task ReceiveWebShareTargetAsync(string filesStringyfied)
+        private async Task CopyCode()
         {
             try
             {
-                var converted = JsonSerializer.Deserialize<FilesStringyfied>(filesStringyfied);
-                var file = converted?.Files?.FirstOrDefault();
-
-                if (file == null)
-                    return;
-
-                var data = Convert.FromBase64String(file.GetData());
-                var ms = new MemoryStream(data.Length);
-                await ms.WriteAsync(data);
-
-                SetFile(
-                    new DummyFile(
-                        file.Name,
-                        file.LastModified,
-                        file.Size,
-                        file.Type
-                    ), ms);
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", Sample.Full());
+                copyStatus = "Copied.";
             }
-            catch (Exception ex)
+            catch (JSException)
             {
-                Logger.LogError(ex, "Failed to receive web share {FilesStringyfied}.", filesStringyfied);
+                copyStatus = "Select the code above to copy it manually.";
             }
         }
 
-        private bool disposedValue;
-
-        protected virtual void Dispose(bool disposing)
+        public async ValueTask DisposeAsync()
         {
-            if (!disposedValue)
+            fileRead?.Cancel();
+            Model.Dispose();
+            Model.Input = null;
+            if (module != null)
             {
-                if (disposing)
+                try
                 {
-                    Program.FilesHandled -= OnFilesHandled;
-                    Model.Dispose();
-                    _objRef?.Dispose();
-                    _objRef = null;
+                    await module.InvokeVoidAsync("disconnect");
                 }
-
-                disposedValue = true;
+                catch (JSException ex)
+                {
+                    Logger.LogWarning(ex, "Could not disconnect the converter.");
+                }
+                await module.DisposeAsync();
             }
-        }
-
-        public void Dispose()
-        {
-            Dispose(disposing: true);
-            GC.SuppressFinalize(this);
         }
     }
 }

@@ -29,11 +29,11 @@
       "id": "de.sungaila.pdftoimage"
     }
   ],
-  "scope": "/",
+  "scope": "./",
   "handle_links": "not-preferred",
   "file_handlers": [
     {
-      "action": "/",
+      "action": "./",
       "accept": {
         "application/pdf": [ ".pdf" ]
       }
@@ -48,7 +48,7 @@
   },
   "share_target": {
     "method": "POST",
-    "action": "/receive-webshare",
+    "action": "./receive-webshare",
     "enctype": "multipart/form-data",
     "params": {
       "files": [
@@ -66,42 +66,42 @@
       "sizes": "1080x1920",
       "type": "image/jpeg",
       "form_factor": "narrow",
-      "label": "PDFtoImage on mobile"
+      "label": "Select a PDF, page and output format"
     },
     {
       "src": "screenshots/narrow_2.jpg",
       "sizes": "1080x1920",
       "type": "image/jpeg",
       "form_factor": "narrow",
-      "label": "PDFtoImage with options"
+      "label": "Advanced options and C# help for tiled rendering"
     },
     {
       "src": "screenshots/narrow_3.jpg",
       "sizes": "1080x1920",
       "type": "image/jpeg",
-      "form_factor": "wide",
-      "label": "PDFtoImage in dark theme"
+      "form_factor": "narrow",
+      "label": "Preview and download an image in dark mode"
     },
     {
       "src": "screenshots/narrow_4.jpg",
       "sizes": "1080x1920",
       "type": "image/jpeg",
-      "form_factor": "wide",
-      "label": "PDFtoImage runs in any browser"
+      "form_factor": "narrow",
+      "label": "Copy a C# example for the selected settings"
     },
     {
       "src": "screenshots/wide_big_light.png",
-      "sizes": "2097x1241",
+      "sizes": "1536x1024",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "PDFtoImage on desktop (light theme; small)"
+      "label": "PDF conversion with C# code and image preview"
     },
     {
       "src": "screenshots/wide_small_light.png",
-      "sizes": "898x1241",
+      "sizes": "1280x875",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "PDFtoImage on desktop (light theme; small)"
+      "label": "Adjust size and rotation beside the preview"
     }
   ],
   "icons": [

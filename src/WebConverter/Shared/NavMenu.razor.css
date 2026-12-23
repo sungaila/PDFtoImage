@@ -8,7 +8,27 @@
 }
 
 .navbar-brand {
-    font-size: 1.1rem;
+    font-size: clamp(.85rem, 4vw, 1.1rem);
+    margin-right: 0;
+}
+
+.external .oi {
+    font-size: .82rem;
+    width: auto;
+    margin-left: .55rem;
+    top: 0;
+}
+
+.nav-link {
+    width: 100%;
+    padding: .5rem 1rem;
+    border: 0;
+    background: transparent;
+}
+
+.nav-scrollable ::deep :focus-visible, .top-row :focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
 }
 
 .oi {
@@ -31,8 +51,8 @@
         padding-bottom: 1rem;
     }
 
-    .nav-item ::deep a {
-        color: #d7d7d7;
+    .nav-item ::deep .nav-link {
+        color: white;
         border-radius: 4px;
         height: 3rem;
         display: flex;
@@ -41,12 +61,12 @@
     }
 
         .nav-item ::deep a.active {
-            background-color: rgba(255,255,255,0.25);
+            background-color: rgba(0,0,0,.24);
             color: white;
         }
 
-        .nav-item ::deep a:hover {
-            background-color: rgba(255,255,255,0.1);
+        .nav-item ::deep .nav-link:hover {
+            background-color: rgba(0,0,0,.16);
             color: white;
         }
 

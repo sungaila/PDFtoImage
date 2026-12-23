@@ -3,9 +3,9 @@
 
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PDFtoImage</title>
-    <meta name="description" content="Converts PDF files to images (PNG, JPEG, and WEBP). Works completely offline once the page has been loaded or installed as a web app." />
+    <meta name="description" content="Converts PDF files to images (PNG, JPEG, and WEBP). Convert locally, even offline once the app is ready." />
     <meta name="theme-color" content="#1B5E20" />
     <base href="/" />
     <link href="css/bootstrap/bootstrap.min.css" rel="stylesheet" />
@@ -51,12 +51,12 @@
             <div class="sidebar sidebar-dummy" style="background: #2E7D32;">
                 <div class="top-row navbar navbar-dark" style="height: 3.5rem; background-color: #1B5E20">
                     <div class="container-fluid">
-                        <a class="navbar-brand" />
+                        <span class="navbar-brand"></span>
                     </div>
                 </div>
             </div>
 
-            <main>
+            <main aria-busy="true" aria-label="Loading PDFtoImage">
                 <img src="icon-512-maskable.png" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 4rem; height: 4rem" alt="PDFtoImage Logo" />
                 <svg class="loading-progress" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); opacity: 0.8">
                     <circle r="40%" cx="50%" cy="50%" />
@@ -66,13 +66,22 @@
         </div>
     </div>
 
-    <div id="blazor-error-ui">
+    <div id="blazor-error-ui" role="alert">
         An unhandled error has occurred.
         <a href="" class="reload">Reload</a>
-        <a class="dismiss">🗙</a>
+        <button type="button" class="dismiss btn-close" aria-label="Dismiss"></button>
     </div>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous"></script>
-    <script>navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });</script>
+    <script type="module" src="conversion.js"></script>
+    <script type="module">
+        if ('serviceWorker' in navigator) {
+            try {
+                await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
+            } catch (error) {
+                console.warn('Offline conversion unavailable.', error);
+            }
+        }
+    </script>
     <script>
         globalThis.matchMedia('(prefers-color-scheme: dark)').onchange = event => {
             if (event.matches) {
@@ -89,74 +98,11 @@
         }
 
         document.body.classList.remove('body-dummy');
-    </script>
-    <script>
-        globalThis.setDotNetHelper = dotNetHelper => {
-            globalThis.dotNetHelper = dotNetHelper;
-
-            navigator.serviceWorker.onmessage = async event => {
-                if (event.data?.type === 'receive-webshare') {
-                    await globalThis.dotNetHelper?.invokeMethodAsync('ReceiveWebShareTargetAsync', JSON.stringify(event.data.payload));
-                }
-            };
-
-            navigator.serviceWorker.ready
-                .then(registration => {
-                    if (registration.active) {
-                        registration.active.postMessage('receive-webshare');
-                    }
-                });
-        }
-
-        globalThis.createFileFromStream = async (fileName, mimeType, contentStreamReference) => {
-            const arrayBuffer = await contentStreamReference.arrayBuffer();
-            const blob = new Blob([arrayBuffer], { type: mimeType });
-            return new File([blob], fileName, { type: blob.type });
-        }
-
-        globalThis.downloadFileFromStream = async (fileName, imageMime, contentStreamReference) => {
-            const arrayBuffer = await contentStreamReference.arrayBuffer();
-            const blob = new Blob([arrayBuffer], { type: imageMime });
-            const url = URL.createObjectURL(blob);
-            const anchorElement = document.createElement('a');
-            anchorElement.href = url;
-            anchorElement.download = fileName ?? '';
-            anchorElement.click();
-            anchorElement.remove();
-            URL.revokeObjectURL(url);
-        }
-
-        globalThis.setImage = async (imageElementId, imageMime, imageStream) => {
-            const arrayBuffer = await imageStream.arrayBuffer();
-            const blob = new Blob([arrayBuffer], { type: imageMime });
-            const url = URL.createObjectURL(blob);
-            const image = document.getElementById(imageElementId);
-            image.onload = () => {
-                URL.revokeObjectURL(url);
-            }
-            image.src = url;
-        }
-
-        globalThis.resetImage = async (imageElementId) => {
-            const image = document.getElementById(imageElementId);
-            image.src = 'favicon.png';
-        }
-    </script>
-    <script>
-        if (globalThis.matchMedia('(prefers-color-scheme: dark)').matches) {
-            document.documentElement.dataset.bsTheme = 'dark';
-        } else {
-            document.documentElement.dataset.bsTheme = 'light';
-        }
 
         globalThis.toggleTheme = () => {
-            if (document.documentElement.dataset.bsTheme == 'dark') {
-                document.documentElement.dataset.bsTheme = 'light';
-            }
-            else {
-                document.documentElement.dataset.bsTheme = 'dark';
-            }
-        }
+            const theme = document.documentElement.dataset;
+            theme.bsTheme = theme.bsTheme === 'dark' ? 'light' : 'dark';
+        };
     </script>
 </body>
 </html>
