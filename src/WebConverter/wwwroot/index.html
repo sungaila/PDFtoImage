@@ -73,10 +73,13 @@
     </div>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous"></script>
     <script type="module" src="conversion.js"></script>
-    <script>
+    <script type="module">
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
-                .catch(error => console.warn('Offline conversion unavailable.', error));
+            try {
+                await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
+            } catch (error) {
+                console.warn('Offline conversion unavailable.', error);
+            }
         }
     </script>
     <script>

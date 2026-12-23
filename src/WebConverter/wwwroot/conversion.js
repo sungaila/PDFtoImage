@@ -37,9 +37,15 @@ if ('serviceWorker' in navigator) {
         if (data.type === 'offline-ready' && root)
             root.querySelector('[data-offline]').hidden = false;
     });
-    if (share)
-        navigator.serviceWorker.ready.then(registration =>
-            registration.active.postMessage({ type: 'receive-webshare', id: share }));
+    if (share) {
+        try {
+            // The share target's worker is already active when it redirects to this URL.
+            const registration = await navigator.serviceWorker.getRegistration();
+            registration?.active?.postMessage({ type: 'receive-webshare', id: share });
+        } catch (error) {
+            console.warn('Could not receive the shared PDF.', error);
+        }
+    }
 }
 
 export function connect(host) {
@@ -48,9 +54,11 @@ export function connect(host) {
     const { signal } = controller;
 
     if ('serviceWorker' in navigator)
-        navigator.serviceWorker.ready.then(registration => {
-            if (!signal.aborted) registration.active.postMessage({ type: 'check-offline' });
-        });
+        navigator.serviceWorker.ready
+            .then(registration => {
+                if (!signal.aborted) registration.active?.postMessage({ type: 'check-offline' });
+            })
+            .catch(error => console.warn('Could not check offline availability.', error));
 
     setupHelp(host, signal);
     host.addEventListener('invalid', event => {

@@ -11,6 +11,8 @@ self.addEventListener('fetch', event => {
     }
 });
 self.addEventListener('message', event => {
+    if (event.origin !== self.location.origin || event.source?.type !== 'window') return;
+
     if (event.data?.type === 'check-offline') {
         event.waitUntil(caches.match(new URL('index.html', baseUrl), { cacheName }).then(ready => {
             if (ready) event.source.postMessage({ type: 'offline-ready' });
