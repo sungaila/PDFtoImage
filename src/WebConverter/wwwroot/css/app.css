@@ -4,13 +4,46 @@ html, body {
     font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
+:root {
+    --titlebar-height: 0px;
+}
+
+.app-titlebar {
+    height: 3.5rem;
+    background-color: #1B5E20;
+}
+
+@media (display-mode: window-controls-overlay) {
+    :root {
+        --titlebar-height: calc(env(titlebar-area-y, 0px) + max(2.5rem, env(titlebar-area-height, 0px)));
+        scroll-padding-top: var(--titlebar-height);
+    }
+
+    .page {
+        padding-top: var(--titlebar-height);
+    }
+
+    /* Keep the same drag surface while Blazor is starting. */
+    .app-titlebar {
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 1090;
+        height: var(--titlebar-height);
+        padding: env(titlebar-area-y, 0px) 0 0;
+        -webkit-app-region: drag;
+        app-region: drag;
+        user-select: none;
+    }
+}
+
 h1:focus {
     outline: none;
 }
 
 .skip-link {
-    position: absolute;
-    z-index: 1090;
+    position: fixed;
+    top: var(--titlebar-height);
+    z-index: 1100;
     padding: .75rem;
     background: var(--bs-body-bg);
 }
@@ -117,9 +150,9 @@ h1:focus {
 @media (min-width: 1000px) {
     .sidebar-dummy {
         width: 300px;
-        height: 100vh;
+        height: calc(100vh - var(--titlebar-height));
         position: sticky;
-        top: 0;
+        top: var(--titlebar-height);
     }
 }
 

@@ -1,12 +1,13 @@
 ﻿@using System.Reflection;
 @inject IJSRuntime JS
 
-<div class="top-row navbar navbar-dark">
+<div class="app-titlebar navbar navbar-dark">
 	<div class="container-fluid">
-		<a class="navbar-brand" href=""><img src="icon-512.png" alt="PDFtoImage Logo" style="width: 32px; height: 32px;"> PDFtoImage Web Converter</a>
 		<button type="button" aria-label="Navigation menu" aria-controls="navigation" aria-expanded="@(collapseNavMenu ? "false" : "true")" class="navbar-toggler" @onclick="ToggleNavMenu">
 			<span class="navbar-toggler-icon"></span>
 		</button>
+		<a class="navbar-brand" href="">@Brand</a>
+		<span class="navbar-brand window-title">@Brand</span>
 	</div>
 </div>
 
@@ -57,6 +58,7 @@
 
 @code {
 	private bool collapseNavMenu = true;
+	private static RenderFragment Brand => @<text><img src="icon.svg" alt="" width="32" height="32" /> PDFtoImage<span> Web Converter</span></text>;
 	private static RenderFragment ExternalIcon => @<span class="external"><span class="oi oi-external-link" aria-hidden="true"></span><span class="visually-hidden"> (opens in a new tab)</span></span>;
 
 	private void CloseNavMenu() => collapseNavMenu = true;

@@ -7,14 +7,14 @@
     margin: 1.15rem auto 3rem;
 }
 
-.conversion-header, .preview header, .actions, .file-heading, .file-info, .offline,
+.preview header, .actions, .file-heading, .file-info,
 .converter ::deep .setting-label, .converter ::deep .check {
     display: flex;
     align-items: center;
     gap: .55rem;
 }
 
-.conversion-header, .file-heading, .preview header {
+.file-heading, .preview header {
     justify-content: space-between;
     flex-wrap: wrap;
 }
@@ -22,8 +22,7 @@
 .conversion-header { margin-bottom: 1.5rem; }
 h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2.15rem); font-weight: 600; letter-spacing: -.025em; }
 h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
-.offline { color: var(--bs-secondary-color); font-size: .85rem; }
-.offline .oi, .text-action, summary .oi { color: var(--accent); }
+.text-action, summary .oi { color: var(--accent); }
 
 .workspace {
     display: grid;
@@ -285,8 +284,8 @@ summary:hover { color: var(--accent); }
 }
 
 @media (min-width: 750px) and (max-width: 999px), (min-width: 1100px) {
-    .preview { position: sticky; top: 1rem; }
-    .canvas img { max-height: max(14rem, 100vh - 17rem); object-fit: contain; }
+    .preview { position: sticky; top: calc(var(--titlebar-height) + 1rem); }
+    .canvas img { max-height: max(14rem, 100vh - var(--titlebar-height) - 17rem); object-fit: contain; }
 }
 
 @media (max-width: 749px), (min-width: 1000px) and (max-width: 1099px) {

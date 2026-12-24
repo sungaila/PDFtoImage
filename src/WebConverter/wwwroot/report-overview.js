@@ -12,12 +12,13 @@ export function setupPins(host, signal) {
         function position() {
             if (tip.hidden) return;
             const rect = button.getBoundingClientRect();
-            if (rect.bottom < 0 || rect.top > window.innerHeight) return hide();
+            const inset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+            if (rect.bottom < inset || rect.top > window.innerHeight) return hide();
             const left = rect.left + (rect.width - tip.offsetWidth) / 2;
             tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
             const cell = button.closest('th').getBoundingClientRect();
             const above = cell.top - tip.offsetHeight;
-            tip.style.top = (above < 8 ? cell.bottom : above) + 'px';
+            tip.style.top = (above < inset + 8 ? cell.bottom : above) + 'px';
         }
         function show() {
             tip.hidden = false;
