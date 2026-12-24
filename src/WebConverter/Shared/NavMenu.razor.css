@@ -24,6 +24,8 @@
         container-type: inline-size;
         margin-left: env(titlebar-area-x, 0px);
         width: env(titlebar-area-width, 100%);
+        height: 100%;
+        font-size: min(1rem, calc(var(--titlebar-area-height) / 2));
         padding-inline: .5rem;
         gap: .5rem;
     }
@@ -35,20 +37,26 @@
 
     .window-title {
         display: block;
-        font-size: 1rem;
+        font-size: inherit;
         padding: 0;
     }
 
     .window-title img {
-        width: 1.5rem;
-        height: 1.5rem;
+        width: 1.5em;
+        height: 1.5em;
     }
 
     .navbar-toggler {
         -webkit-app-region: no-drag;
         app-region: no-drag;
-        font-size: 1rem;
-        padding: .2rem .4rem;
+        --bs-navbar-toggler-focus-width: 2px;
+        font-size: inherit;
+        height: calc(100% - 4px);
+        padding: 0 .4rem;
+    }
+
+    .app-titlebar .navbar-toggler:focus-visible {
+        outline-offset: -2px;
     }
 
     @container (max-width: 18rem) {
@@ -59,7 +67,7 @@
 
     @container (max-width: 10.5rem) {
         .window-title {
-            width: 1.5rem;
+            width: 1.5em;
             text-overflow: clip;
         }
     }

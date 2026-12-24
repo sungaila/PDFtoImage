@@ -21,7 +21,7 @@ main {
     /* Let a tall menu scroll away when focus moves into the page. */
     .sidebar:focus-within {
         position: sticky;
-        top: var(--titlebar-height);
+        top: 0;
     }
 }
 
@@ -34,7 +34,7 @@ main {
         width: 300px;
         height: calc(100vh - var(--titlebar-height));
         position: sticky;
-        top: var(--titlebar-height);
+        top: 0;
         display: flex;
         flex-direction: column;
     }

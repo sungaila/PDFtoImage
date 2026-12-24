@@ -284,7 +284,7 @@ summary:hover { color: var(--accent); }
 }
 
 @media (min-width: 750px) and (max-width: 999px), (min-width: 1100px) {
-    .preview { position: sticky; top: calc(var(--titlebar-height) + 1rem); }
+    .preview { position: sticky; top: 1rem; }
     .canvas img { max-height: max(14rem, 100vh - var(--titlebar-height) - 17rem); object-fit: contain; }
 }
 

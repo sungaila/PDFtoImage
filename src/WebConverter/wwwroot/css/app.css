@@ -15,12 +15,16 @@ html, body {
 
 @media (display-mode: window-controls-overlay) {
     :root {
-        --titlebar-height: calc(env(titlebar-area-y, 0px) + max(2.5rem, env(titlebar-area-height, 0px)));
+        --titlebar-area-height: env(titlebar-area-height, 2rem);
+        --titlebar-height: calc(env(titlebar-area-y, 0px) + var(--titlebar-area-height));
         scroll-padding-top: var(--titlebar-height);
     }
 
-    .page {
-        padding-top: var(--titlebar-height);
+    /* Keep the entire scrollbar below the native window controls. */
+    #app {
+        position: fixed;
+        inset: var(--titlebar-height) 0 0;
+        overflow: auto;
     }
 
     /* Keep the same drag surface while Blazor is starting. */
@@ -152,7 +156,7 @@ h1:focus {
         width: 300px;
         height: calc(100vh - var(--titlebar-height));
         position: sticky;
-        top: var(--titlebar-height);
+        top: 0;
     }
 }
 
