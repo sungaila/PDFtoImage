@@ -66,4 +66,20 @@
 		<Content Update="wwwroot\404.html" CopyToOutputDirectory="Always" />
 		<EmbeddedResource Include="..\..\README.md" Link="README.md" />
 	</ItemGroup>
+
+	<!-- The Blazor development server resolves these URLs from the physical wwwroot. -->
+	<ItemGroup>
+		<ProjectIcon Include="..\..\etc\Icon.svg" Destination="wwwroot\icon.svg" />
+		<ProjectIcon Include="..\..\etc\Icon_Monochrome.svg" Destination="wwwroot\icon-monochrome.svg" />
+		<UpToDateCheckInput Include="@(ProjectIcon)" />
+		<Content Remove="@(ProjectIcon->'%(Destination)')" />
+		<Content Include="@(ProjectIcon->'%(Destination)')" />
+	</ItemGroup>
+
+	<Target Name="CopyProjectIcons" BeforeTargets="ResolveProjectStaticWebAssets">
+		<Copy SourceFiles="@(ProjectIcon)" DestinationFiles="@(ProjectIcon->'%(Destination)')" SkipUnchangedFiles="true" />
+		<ItemGroup>
+			<FileWrites Include="@(ProjectIcon->'%(Destination)')" />
+		</ItemGroup>
+	</Target>
 </Project>

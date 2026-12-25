@@ -2,14 +2,86 @@
     background-color: rgba(255, 255, 255, 0.1);
 }
 
-.top-row {
-    height: 3.5rem;
-    background-color: #1B5E20;
+.app-titlebar .container-fluid {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: .75rem;
 }
 
 .navbar-brand {
     font-size: clamp(.85rem, 4vw, 1.1rem);
     margin-right: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.window-title {
+    display: none;
+}
+
+@media (display-mode: window-controls-overlay) {
+    .app-titlebar .container-fluid {
+        container-type: inline-size;
+        margin-left: env(titlebar-area-x, 0px);
+        width: env(titlebar-area-width, 100%);
+        height: 100%;
+        font-size: min(1rem, calc(var(--titlebar-area-height) / 2));
+        padding-inline: .5rem;
+        gap: .5rem;
+    }
+
+    /* The window title itself is draggable. Only the menu accepts clicks. */
+    a.navbar-brand {
+        display: none;
+    }
+
+    .window-title {
+        display: block;
+        font-size: inherit;
+        padding: 0;
+    }
+
+    .window-title img {
+        width: 1.5em;
+        height: 1.5em;
+    }
+
+    .navbar-toggler {
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
+        --bs-navbar-toggler-focus-width: 2px;
+        font-size: inherit;
+        height: calc(100% - 4px);
+        padding: 0 .4rem;
+    }
+
+    .app-titlebar .navbar-toggler:focus-visible {
+        outline-offset: -2px;
+    }
+
+    @container (max-width: 18rem) {
+        .window-title span {
+            display: none;
+        }
+    }
+
+    @container (max-width: 10.5rem) {
+        .window-title {
+            width: 1.5em;
+            text-overflow: clip;
+        }
+    }
+
+    @container (max-width: 4.5rem) {
+        .window-title {
+            display: none;
+        }
+    }
+
+    .nav-scrollable {
+        max-height: calc(100vh - var(--titlebar-height));
+        overflow-y: auto;
+    }
 }
 
 .external .oi {
@@ -26,16 +98,18 @@
     background: transparent;
 }
 
-.nav-scrollable ::deep :focus-visible, .top-row :focus-visible {
+.nav-scrollable ::deep :focus-visible, .app-titlebar :focus-visible {
     outline: 2px solid white;
     outline-offset: 2px;
 }
 
-.oi {
-    width: 2rem;
+.nav-link > .oi {
+    display: grid;
+    place-items: center;
+    flex: 0 0 2rem;
     font-size: 1.1rem;
-    vertical-align: text-top;
-    top: -2px;
+    line-height: 1;
+    top: 0;
 }
 
 .nav-item {
@@ -82,7 +156,13 @@
 
     .nav-scrollable {
         /* Allow sidebar to scroll for tall menus */
-        height: calc(100vh - 3.5rem);
+        flex: 1;
         overflow-y: auto;
+    }
+}
+
+@media (min-width: 1000px) and (display-mode: window-controls-overlay) {
+    .app-titlebar .container-fluid {
+        padding-inline: .75rem;
     }
 }

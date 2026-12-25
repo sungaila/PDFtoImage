@@ -13,41 +13,15 @@ main {
     background: #2E7D32;
 }
 
-.top-row {
-    background-color: #f7f7f7;
-    border-bottom: 1px solid #d6d5d5;
-    justify-content: flex-end;
-    height: 3.5rem;
-    display: flex;
-    align-items: center;
-}
-
-    .top-row ::deep a, .top-row ::deep .btn-link {
-        white-space: nowrap;
-        margin-left: 1.5rem;
-        text-decoration: none;
+@media (display-mode: window-controls-overlay) {
+    .sidebar {
+        z-index: 1090;
     }
 
-    .top-row ::deep a:hover, .top-row ::deep .btn-link:hover {
-        text-decoration: underline;
-    }
-
-    .top-row ::deep a:first-child {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-@media (max-width: 640.98px) {
-    .top-row:not(.auth) {
-        display: none;
-    }
-
-    .top-row.auth {
-        justify-content: space-between;
-    }
-
-    .top-row ::deep a, .top-row ::deep .btn-link {
-        margin-left: 0;
+    /* Let a tall menu scroll away when focus moves into the page. */
+    .sidebar:focus-within {
+        position: sticky;
+        top: 0;
     }
 }
 
@@ -58,24 +32,14 @@ main {
 
     .sidebar {
         width: 300px;
-        height: 100vh;
+        height: calc(100vh - var(--titlebar-height));
         position: sticky;
         top: 0;
+        display: flex;
+        flex-direction: column;
     }
 
-    .top-row {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-    }
-
-    .top-row.auth ::deep a:first-child {
-        flex: 1;
-        text-align: right;
-        width: 0;
-    }
-
-    .top-row, article {
+    article {
         padding-left: 2rem !important;
         padding-right: 1.5rem !important;
     }
