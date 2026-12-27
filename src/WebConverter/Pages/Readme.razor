@@ -17,7 +17,7 @@
 		using var resourceStream = typeof(Readme).Assembly.GetManifestResourceStream($"{typeof(Readme).Assembly.GetName().Name}.README.md")!;
 		using var reader = new StreamReader(resourceStream);
 		var markdown = (await reader.ReadToEndAsync())
-			.Replace("https://raw.githubusercontent.com/sungaila/PDFtoImage/master/etc/Icon_64.png", "icon-64.png");
+			.Replace("https://raw.githubusercontent.com/sungaila/PDFtoImage/master/etc/Icon.svg", "icon.svg");
 		MarkdownHtml = (MarkupString)Markdown.ToHtml(markdown);
 	}
 }
