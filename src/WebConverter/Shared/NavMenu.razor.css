@@ -1,4 +1,10 @@
 .navbar-toggler {
+    flex: none;
+    display: grid;
+    place-items: center;
+    height: 2em;
+    aspect-ratio: 1;
+    padding: 0;
     background-color: rgba(255, 255, 255, 0.1);
 }
 
@@ -25,8 +31,7 @@
         margin-left: env(titlebar-area-x, 0px);
         width: env(titlebar-area-width, 100%);
         height: 100%;
-        /* Use the native title bar as the scale for the menu, logo and title. */
-        font-size: calc(var(--titlebar-area-height) / 2);
+        font-size: var(--titlebar-font-size, calc(var(--titlebar-area-height) / 2));
         padding-inline: .5em;
         gap: .5em;
     }
@@ -37,14 +42,24 @@
     }
 
     .window-title {
-        display: block;
+        display: flex;
+        align-items: center;
+        gap: .25em;
+        min-width: 0;
         font-size: inherit;
         padding: 0;
     }
 
     .window-title img {
+        flex: none;
         width: 1.5em;
         height: 1.5em;
+    }
+
+    .window-title span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .navbar-toggler {
@@ -53,12 +68,8 @@
         --bs-border-width: .0625em;
         --bs-navbar-toggler-border-radius: .375em;
         --bs-navbar-toggler-focus-width: .125em;
-        flex: none;
-        display: grid;
-        place-items: center;
         font-size: inherit;
         height: 1.75em;
-        padding: 0 .4em;
     }
 
     .app-titlebar .navbar-toggler:focus-visible {
@@ -66,20 +77,7 @@
         outline-offset: -.125em;
     }
 
-    @container (max-width: 18em) {
-        .window-title span {
-            display: none;
-        }
-    }
-
-    @container (max-width: 10.5em) {
-        .window-title {
-            width: 1.5em;
-            text-overflow: clip;
-        }
-    }
-
-    @container (max-width: 4.5em) {
+    @container (max-width: 3.75em) {
         .window-title {
             display: none;
         }

@@ -15,26 +15,47 @@ darkMode.addEventListener('change', applySystemTheme);
 
 const overlay = navigator.windowControlsOverlay;
 if (overlay) {
-    function sizeTitlebar() {
-        const style = document.documentElement.style;
-        if (!overlay.visible) {
-            style.removeProperty('--titlebar-area-height');
-            return;
-        }
+    let pixelRatio = 0;
+    let fontPixels = 0;
+    let displayCheck;
 
-        // innerWidth follows page zoom, outerWidth doesn't. Round the 16px
-        // reference font in screen pixels to absorb small window frame differences.
-        const displayScale = window.devicePixelRatio * window.innerWidth / window.outerWidth;
-        const fontPixels = Math.round(16 * displayScale);
-        const referenceHeight = 2 * fontPixels / window.devicePixelRatio;
+    function applyFontSize() {
+        // Only scale the contents. Windows supplies the full bar height via env().
+        document.documentElement.style.setProperty('--titlebar-font-size', fontPixels / pixelRatio + 'px');
+    }
 
-        // Chromium rounds the overlay up to whole CSS pixels. Only compensate
-        // near the standard Windows title bar height, otherwise use env().
+    function checkDisplayScale() {
+        // The overlay is rounded to CSS pixels and the frame can take one DIP.
         const { height } = overlay.getTitlebarAreaRect();
-        if (Math.abs(height - referenceHeight) <= Math.max(1, referenceHeight / 32))
-            style.setProperty('--titlebar-area-height', referenceHeight + 'px');
-        else
-            style.removeProperty('--titlebar-area-height');
+        const fits = size => Math.abs(height * pixelRatio - 2 * size) <= Math.max(pixelRatio, size / 16);
+        if (fontPixels && fits(fontPixels)) return;
+
+        const displayScale = pixelRatio * window.innerWidth / window.outerWidth;
+        const candidate = Math.round(16 * displayScale);
+        if (fits(candidate)) {
+            fontPixels = candidate;
+            applyFontSize();
+        }
+    }
+
+    function sizeTitlebar() {
+        // A width-only resize must never change the title bar's scale.
+        const ratio = overlay.visible ? window.devicePixelRatio : 0;
+        if (ratio === pixelRatio) return;
+        pixelRatio = ratio;
+        clearTimeout(displayCheck);
+
+        if (!ratio) {
+            fontPixels = 0;
+            document.documentElement.style.removeProperty('--titlebar-font-size');
+        } else if (!fontPixels) {
+            checkDisplayScale();
+        } else {
+            // Cancel zoom immediately. Only check for a monitor change once
+            // the viewport and overlay have both caught up with the new ratio.
+            applyFontSize();
+            displayCheck = setTimeout(checkDisplayScale, 150);
+        }
     }
 
     sizeTitlebar();
