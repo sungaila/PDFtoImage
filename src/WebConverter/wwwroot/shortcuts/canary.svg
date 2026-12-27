@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <!-- Open Iconic: pulse (see ../css/open-iconic/ICON-LICENSE) -->
+  <rect width="192" height="192" rx="36" fill="#2E7D32"/>
+  <path fill="#fff" transform="translate(24 156) scale(.18 -.18)"
+        d="M325 700c42 -141 87 -280 131 -419c29 74 59 148 88 222c30 -57 58 -114 87 -172h169v-100h-231l-13 28c-37 -92 -74 -184 -112 -275c-38 129 -79 257 -119 385c-42 -133 -83 -267 -125 -400c-28 88 -56 175 -84 262h-116v100h188l9 -34l3 -6c42 137 83 273 125 409z"/>
+</svg>

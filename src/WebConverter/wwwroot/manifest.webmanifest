@@ -30,25 +30,25 @@
       "name": "Conversion",
       "url": "./",
       "description": "Convert a PDF page to PNG, JPEG or WebP.",
-      "icons": [ { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" } ]
+      "icons": [ { "src": "shortcuts/conversion.svg", "sizes": "192x192", "type": "image/svg+xml" } ]
     },
     {
       "name": "Read me",
       "url": "./readme",
       "description": "Read the PDFtoImage documentation and code examples.",
-      "icons": [ { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" } ]
+      "icons": [ { "src": "shortcuts/readme.svg", "sizes": "192x192", "type": "image/svg+xml" } ]
     },
     {
       "name": "Canary",
       "url": "./canary",
       "description": "Check daily compatibility results for PDFium and SkiaSharp.",
-      "icons": [ { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" } ]
+      "icons": [ { "src": "shortcuts/canary.svg", "sizes": "192x192", "type": "image/svg+xml" } ]
     },
     {
       "name": "Benchmark",
       "url": "./benchmark",
       "description": "Compare weekly performance measurements.",
-      "icons": [ { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" } ]
+      "icons": [ { "src": "shortcuts/benchmark.svg", "sizes": "192x192", "type": "image/svg+xml" } ]
     }
   ],
   "widgets": [],

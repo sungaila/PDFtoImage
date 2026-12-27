@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <!-- Open Iconic: book (see ../css/open-iconic/ICON-LICENSE) -->
+  <rect width="192" height="192" rx="36" fill="#2E7D32"/>
+  <path fill="#fff" transform="translate(33 168) scale(.18 -.18)"
+        d="M100 800h300v-300l100 100l100 -100v300h50c28 0 50 -22 50 -50v-550h-550c-28 0 -50 -22 -50 -50s22 -50 50 -50h550v-100h-550c-83 0 -150 67 -150 150v550l3 19c8 39 39 70 78 78z"/>
+</svg>
