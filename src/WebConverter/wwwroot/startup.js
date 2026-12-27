@@ -12,6 +12,36 @@ function applySystemTheme() {
 }
 applySystemTheme();
 darkMode.addEventListener('change', applySystemTheme);
+
+const overlay = navigator.windowControlsOverlay;
+if (overlay) {
+    function sizeTitlebar() {
+        const style = document.documentElement.style;
+        if (!overlay.visible) {
+            style.removeProperty('--titlebar-area-height');
+            return;
+        }
+
+        // innerWidth follows page zoom, outerWidth doesn't. Round the 16px
+        // reference font in screen pixels to absorb small window frame differences.
+        const displayScale = window.devicePixelRatio * window.innerWidth / window.outerWidth;
+        const fontPixels = Math.round(16 * displayScale);
+        const referenceHeight = 2 * fontPixels / window.devicePixelRatio;
+
+        // Chromium rounds the overlay up to whole CSS pixels. Only compensate
+        // near the standard Windows title bar height, otherwise use env().
+        const { height } = overlay.getTitlebarAreaRect();
+        if (Math.abs(height - referenceHeight) <= Math.max(1, referenceHeight / 32))
+            style.setProperty('--titlebar-area-height', referenceHeight + 'px');
+        else
+            style.removeProperty('--titlebar-area-height');
+    }
+
+    sizeTitlebar();
+    overlay.addEventListener('geometrychange', sizeTitlebar);
+    window.addEventListener('resize', sizeTitlebar);
+}
+
 document.body.classList.remove('body-dummy');
 globalThis.toggleTheme = () => {
     theme.bsTheme = theme.bsTheme === 'dark' ? 'light' : 'dark';

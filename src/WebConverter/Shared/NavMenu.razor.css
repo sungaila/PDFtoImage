@@ -25,9 +25,10 @@
         margin-left: env(titlebar-area-x, 0px);
         width: env(titlebar-area-width, 100%);
         height: 100%;
-        font-size: min(1rem, calc(var(--titlebar-area-height) / 2));
-        padding-inline: .5rem;
-        gap: .5rem;
+        /* Use the native title bar as the scale for the menu, logo and title. */
+        font-size: calc(var(--titlebar-area-height) / 2);
+        padding-inline: .5em;
+        gap: .5em;
     }
 
     /* The window title itself is draggable. Only the menu accepts clicks. */
@@ -49,30 +50,36 @@
     .navbar-toggler {
         -webkit-app-region: no-drag;
         app-region: no-drag;
-        --bs-navbar-toggler-focus-width: 2px;
+        --bs-border-width: .0625em;
+        --bs-navbar-toggler-border-radius: .375em;
+        --bs-navbar-toggler-focus-width: .125em;
+        flex: none;
+        display: grid;
+        place-items: center;
         font-size: inherit;
-        height: calc(100% - 4px);
-        padding: 0 .4rem;
+        height: 1.75em;
+        padding: 0 .4em;
     }
 
     .app-titlebar .navbar-toggler:focus-visible {
-        outline-offset: -2px;
+        outline-width: .125em;
+        outline-offset: -.125em;
     }
 
-    @container (max-width: 18rem) {
+    @container (max-width: 18em) {
         .window-title span {
             display: none;
         }
     }
 
-    @container (max-width: 10.5rem) {
+    @container (max-width: 10.5em) {
         .window-title {
             width: 1.5em;
             text-overflow: clip;
         }
     }
 
-    @container (max-width: 4.5rem) {
+    @container (max-width: 4.5em) {
         .window-title {
             display: none;
         }
@@ -158,11 +165,5 @@
         /* Allow sidebar to scroll for tall menus */
         flex: 1;
         overflow-y: auto;
-    }
-}
-
-@media (min-width: 1000px) and (display-mode: window-controls-overlay) {
-    .app-titlebar .container-fluid {
-        padding-inline: .75rem;
     }
 }
