@@ -17,7 +17,9 @@
     <meta name="description" content="Converts PDF files to images (PNG, JPEG, and WEBP). Convert locally, even offline once the app is ready." />
     <meta name="theme-color" content="#1B5E20" />
     <base href="/" />
+    <link rel="preload" href="css/open-iconic/font/fonts/open-iconic.woff" as="font" type="font/woff" crossorigin="anonymous" />
     <link href="css/bootstrap/bootstrap.min.css" rel="stylesheet" />
+    <link href="css/open-iconic/font/css/open-iconic-bootstrap.min.css" rel="stylesheet" />
     <link href="css/app.css" rel="stylesheet" />
     <link rel="icon" type="image/png" sizes="256x256" href="icon-256.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="icon.svg" />
@@ -48,7 +50,7 @@
         <a href="" class="reload">Reload</a>
         <button type="button" class="dismiss btn-close" aria-label="Dismiss"></button>
     </div>
-    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous" autostart="false"></script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous" autostart="false" defer></script>
     <script type="module" src="startup.js"></script>
     <script type="module" src="conversion.js"></script>
 </body>
