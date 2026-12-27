@@ -1,7 +1,8 @@
 .navbar-toggler {
     flex: none;
     display: grid;
-    place-items: center;
+    place-content: center;
+    min-width: 0;
     height: 2em;
     aspect-ratio: 1;
     padding: 0;
