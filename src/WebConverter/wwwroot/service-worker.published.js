@@ -1,6 +1,10 @@
 self.importScripts('./service-worker-assets.js');
 self.addEventListener('install', event => event.waitUntil(onInstall(event)));
 self.addEventListener('activate', event => event.waitUntil(onActivate(event)));
+self.addEventListener('periodicsync', event => {
+    if (event.tag === 'report-overviews')
+        event.waitUntil(Promise.allSettled(['canary', 'benchmark'].map(refreshOverview)));
+});
 self.addEventListener('fetch', event => {
     if (event.request.method === 'POST' && event.request.url === new URL('receive-webshare', baseUrl).href) {
         const incoming = receiveShare(event.request);
@@ -23,6 +27,7 @@ self.addEventListener('message', event => {
 
 const cacheNamePrefix = `pdftoimage-${self.registration.scope}-`;
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
+const reportCacheName = 'pdftoimage-reports-' + self.registration.scope;
 const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2?$/, /\.svg$/, /\.png$/, /\.webp$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.ttf$/, /\.webmanifest$/];
 const offlineAssetsExclude = [/^service-worker\.js$/, /^screenshots\//];
 
@@ -51,6 +56,18 @@ async function onActivate(event) {
             && await caches.match(new URL('index.html', baseUrl), { cacheName: key });
         if (legacy || key.startsWith(cacheNamePrefix)) await caches.delete(key);
     }));
+}
+
+async function refreshOverview(kind) {
+    const cache = await caches.open(reportCacheName);
+    const url = `https://raw.githubusercontent.com/sungaila/PDFtoImage/${kind}-data/overview.json`;
+    if (!await cache.match(url)) return; // Only refresh reports the user has opened.
+
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.kind === kind && data.schema === 1)
+        await cache.put(url, Response.json(data));
 }
 
 async function onFetch(event) {

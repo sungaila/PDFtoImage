@@ -29,22 +29,14 @@ function format(ms) {
     return ms.toFixed(ms < 10 ? 3 : 1);
 }
 const framework = tfm => tfm === 'net481' ? '.NET Framework 4.8.1' : tfm.replace('net', '.NET ');
-let chartLoader;
+const reportCache = globalThis.caches?.open('pdftoimage-reports-' + document.baseURI).catch(() => null);
+const charts = () => import('./lib/chart.js/chart.umd.min.js');
 
-function charts() {
-    chartLoader ??= new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js';
-        script.integrity = 'sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE';
-        script.crossOrigin = 'anonymous';
-        script.onload = resolve;
-        script.onerror = () => {
-            chartLoader = null;
-            reject(new Error('Charts unavailable. The measurements are listed below.'));
-        };
-        document.head.append(script);
-    });
-    return chartLoader;
+async function enableSync() {
+    if (!navigator.serviceWorker || !await reportCache) return;
+    const { periodicSync } = await navigator.serviceWorker.ready;
+    if (periodicSync && !(await periodicSync.getTags()).includes('report-overviews'))
+        await periodicSync.register('report-overviews', { minInterval: 24 * 60 * 60 * 1000 });
 }
 
 function element(tag, text) {
@@ -286,10 +278,11 @@ export function mount(host, kind) {
     const base = 'https://raw.githubusercontent.com/sungaila/PDFtoImage/' + kind + '-data/';
     const canary = kind === 'canary';
     const overview = host.querySelector('#overview');
-    let index;
+    let remaining = [];
     let history = [];
-    let scanned = 0;
     let summary;
+    let cachedSummary = false;
+    let cachedRuns = false;
     let generation = 0;
     const plots = [];
 
@@ -297,6 +290,24 @@ export function mount(host, kind) {
         const response = await fetch(base + file, { cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('Data archive returned HTTP ' + response.status);
         return response.json();
+    }
+
+    // Store only validated snapshots. Storage failures must not break online reports.
+    async function snapshot(file, download) {
+        const cache = await reportCache;
+        const key = base + file;
+        try {
+            if (cache && !navigator.onLine) throw new Error('You are offline.');
+            const data = await download();
+            if (cache && !controller.signal.aborted)
+                await cache.put(key, Response.json(data)).catch(() => {});
+            return { data, cached: false };
+        } catch (error) {
+            if (controller.signal.aborted || !cache) throw error;
+            const saved = await cache.match(key);
+            if (!saved) throw error;
+            return { data: await saved.json(), cached: true };
+        }
     }
 
     function clearPlots() {
@@ -340,13 +351,19 @@ export function mount(host, kind) {
 
     async function loadSummary(refresh, current) {
         if (refresh || !summary) {
-            const data = await request('overview.json');
+            const result = await snapshot('overview.json', async () => {
+                const data = await request('overview.json');
+                if (data.kind !== kind || data.schema !== 1) throw new Error('Unsupported overview format');
+                return data;
+            });
             if (!current()) return;
-            if (data.kind !== kind || data.schema !== 1) throw new Error('Unsupported overview format');
-            summary = data;
+            summary = result.data;
+            cachedSummary = result.cached;
+            if (!cachedSummary) void enableSync().catch(() => {});
         }
         if (summary.date) updateStatus(ui.state, summary.date, canary);
         else ui.state.textContent = 'Awaiting the first published run.';
+        if (cachedSummary) ui.state.prepend('Cached · ');
         const ready = canary ? summary.packages : summary.series?.length;
         ui.summary.hidden = !ready;
         ui.message.hidden = Boolean(ready);
@@ -358,9 +375,9 @@ export function mount(host, kind) {
         else await charts();
     }
 
-    async function loadBatch(records, start) {
+    async function loadBatch(records) {
         const results = [];
-        let offset = start;
+        let offset = 0;
         // A whole batch can be missing. Advance by attempted records, not successful downloads.
         while (offset < records.length && !results.length && !controller.signal.aborted) {
             const batch = records.slice(offset, offset + 12);
@@ -371,21 +388,30 @@ export function mount(host, kind) {
             });
             offset += batch.length;
         }
-        return { results, offset };
+        return { results, offset, fetched: Date.now() };
     }
 
     async function fetchRuns(refresh, append, current) {
-        const next = append ? index : await request('index.json');
-        if (next.kind !== kind || next.schema !== 1) throw new Error('Unsupported archive format');
-        const { results, offset } = await loadBatch(next.runs, append ? scanned : 0);
+        let records = remaining;
+        async function latest() {
+            const index = await request('index.json');
+            if (index.kind !== kind || index.schema !== 1 || !Array.isArray(index.runs))
+                throw new Error('Unsupported archive format');
+            records = index.runs;
+            const batch = await loadBatch(records);
+            if (records.length && !batch.results.length) throw new Error('No results available.');
+            return batch;
+        }
+        // Keep only the first successful batch, without the full archive index.
+        const { data, cached = false } = append ? { data: await loadBatch(records) } : await snapshot('runs.json', latest);
         if (!current()) return;
-        index = next;
-        scanned = offset;
-        history = append ? history.concat(results) : results;
+        cachedRuns = cached;
+        remaining = cached ? [] : records.slice(data.offset);
+        history = append ? history.concat(data.results) : data.results;
         options(ui.run, history.map(r => [r.id, dateTime(r.date)]));
         if (refresh) ui.run.selectedIndex = 0;
-        ui.range.textContent = history.length + ' runs · last fetched ' + dateTime(new Date());
-        ui.more.hidden = scanned >= index.runs.length;
+        ui.range.textContent = history.length + ' runs · last fetched ' + dateTime(data.fetched);
+        ui.more.hidden = !remaining.length;
     }
 
     async function loadRuns(refresh, append, current) {
@@ -393,10 +419,11 @@ export function mount(host, kind) {
         if (!current()) return;
         ui.content.hidden = !history.length;
         if (!history.length) {
-            ui.state.textContent = index.runs.length ? 'No results available.' : 'Awaiting the first published run.';
+            ui.state.textContent = 'Awaiting the first published run.';
             return;
         }
         updateStatus(ui.state, history[0].date, canary);
+        if (cachedRuns) ui.state.prepend('Cached · ');
         await charts().catch(() => {});
     }
 
