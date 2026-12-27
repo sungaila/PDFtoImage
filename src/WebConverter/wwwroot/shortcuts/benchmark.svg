@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <!-- Open Iconic: bar-chart (see ../css/open-iconic/ICON-LICENSE) -->
+  <rect width="192" height="192" rx="36" fill="#2E7D32"/>
+  <path fill="#fff" transform="translate(24 159) scale(.18 -.18)"
+        d="M0 700h100v-600h700v-100h-800v700zM500 700h200v-500h-200v500zM200 500h200v-300h-200v300z"/>
+</svg>

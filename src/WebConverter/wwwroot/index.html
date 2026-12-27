@@ -3,55 +3,41 @@
 
 <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="
+        default-src 'self';
+        script-src 'self' 'wasm-unsafe-eval';
+        img-src 'self' data: blob: https://img.shields.io
+            https://raw.githubusercontent.com/sungaila/PDFtoImage/canary-data/status.svg
+            https://raw.githubusercontent.com/sungaila/PDFtoImage/benchmark-data/status.svg;
+        connect-src 'self'
+            https://raw.githubusercontent.com/sungaila/PDFtoImage/canary-data/
+            https://raw.githubusercontent.com/sungaila/PDFtoImage/benchmark-data/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PDFtoImage</title>
     <meta name="description" content="Converts PDF files to images (PNG, JPEG, and WEBP). Convert locally, even offline once the app is ready." />
     <meta name="theme-color" content="#1B5E20" />
     <base href="/" />
+    <link rel="preload" href="css/open-iconic/font/fonts/open-iconic.woff" as="font" type="font/woff" crossorigin="anonymous" />
     <link href="css/bootstrap/bootstrap.min.css" rel="stylesheet" />
+    <link href="css/open-iconic/font/css/open-iconic-bootstrap.min.css" rel="stylesheet" />
     <link href="css/app.css" rel="stylesheet" />
+    <link rel="icon" type="image/png" sizes="256x256" href="icon-256.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="icon.svg" />
     <link href="PDFtoImage.WebConverter.styles.css" rel="stylesheet" />
     <link href="manifest.webmanifest" rel="manifest" />
     <link rel="preload" id="webassembly" />
-    <script type="importmap"></script>
-
-    <!-- Start Single Page Apps for GitHub Pages -->
-    <script type="text/javascript">
-        // Single Page Apps for GitHub Pages
-        // MIT License
-        // https://github.com/rafgraph/spa-github-pages
-        // This script checks to see if a redirect is present in the query string,
-        // converts it back into the correct url and adds it to the
-        // browser's history using globalThis.history.replaceState(...),
-        // which won't cause the browser to attempt to load the new url.
-        // When the single page app is loaded further down in this file,
-        // the correct url will be waiting in the browser's history for
-        // the single page app to route accordingly.
-        (function (l) {
-            if (l.search[1] === '/') {
-                var decoded = l.search.slice(1).split('&').map(function (s) {
-                    return s.replace(/~and~/g, '&')
-                }).join('?');
-                globalThis.history.replaceState(null, null,
-                    l.pathname.slice(0, -1) + decoded + l.hash
-                );
-            }
-        }(globalThis.location))
-    </script>
-    <!-- End Single Page Apps for GitHub Pages -->
 </head>
 
 <body class="body-dummy">
     <div id="app">
         <div class="page">
-            <div class="sidebar sidebar-dummy" style="background: #2E7D32;">
+            <div class="sidebar sidebar-dummy">
                 <div class="app-titlebar"></div>
             </div>
 
             <main aria-busy="true" aria-label="Loading PDFtoImage">
-                <img src="icon.svg" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem" alt="" />
-                <svg class="loading-progress" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); opacity: 0.8">
+                <img src="icon.svg" class="loading-icon" alt="" />
+                <svg class="loading-progress" aria-hidden="true">
                     <circle r="40%" cx="50%" cy="50%" />
                     <circle r="40%" cx="50%" cy="50%" />
                 </svg>
@@ -64,38 +50,8 @@
         <a href="" class="reload">Reload</a>
         <button type="button" class="dismiss btn-close" aria-label="Dismiss"></button>
     </div>
-    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous"></script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" crossorigin="anonymous" autostart="false" defer></script>
+    <script type="module" src="startup.js"></script>
     <script type="module" src="conversion.js"></script>
-    <script type="module">
-        if ('serviceWorker' in navigator) {
-            try {
-                await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
-            } catch (error) {
-                console.warn('Offline conversion unavailable.', error);
-            }
-        }
-    </script>
-    <script>
-        globalThis.matchMedia('(prefers-color-scheme: dark)').onchange = event => {
-            if (event.matches) {
-                document.documentElement.dataset.bsTheme = 'dark';
-            } else {
-                document.documentElement.dataset.bsTheme = 'light';
-            }
-        };
-
-        if (globalThis.matchMedia('(prefers-color-scheme: dark)').matches) {
-            document.documentElement.dataset.bsTheme = 'dark';
-        } else {
-            document.documentElement.dataset.bsTheme = 'light';
-        }
-
-        document.body.classList.remove('body-dummy');
-
-        globalThis.toggleTheme = () => {
-            const theme = document.documentElement.dataset;
-            theme.bsTheme = theme.bsTheme === 'dark' ? 'light' : 'dark';
-        };
-    </script>
 </body>
 </html>

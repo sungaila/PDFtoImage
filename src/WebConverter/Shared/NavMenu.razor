@@ -14,22 +14,22 @@
 <div id="navigation" class="@NavMenuCssClass nav-scrollable" @onclick="CloseNavMenu">
 	<nav class="flex-column">
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="" Match="NavLinkMatch.All">
+			<NavLink class="nav-link" href="" Match="NavLinkMatch.All">
 				<span class="oi oi-image" aria-hidden="true"></span> Conversion
 			</NavLink>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="readme">
+			<NavLink class="nav-link" href="readme">
 				<span class="oi oi-book" aria-hidden="true"></span> Read me
 			</NavLink>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="canary">
+			<NavLink class="nav-link" href="canary">
 				<span class="oi oi-pulse" aria-hidden="true"></span> Canary
 			</NavLink>
 		</div>
 		<div class="nav-item px-3">
-			<NavLink class="nav-link" style="padding: .5rem 1rem !important;" href="benchmark">
+			<NavLink class="nav-link" href="benchmark">
 				<span class="oi oi-bar-chart" aria-hidden="true"></span> Benchmark
 			</NavLink>
 		</div>
@@ -58,7 +58,7 @@
 
 @code {
 	private bool collapseNavMenu = true;
-	private static RenderFragment Brand => @<text><img src="icon.svg" alt="" width="32" height="32" /> PDFtoImage<span> Web Converter</span></text>;
+	private static RenderFragment Brand => @<text><img src="icon.svg" alt="" width="32" height="32" /> <span>PDFtoImage Web Converter</span></text>;
 	private static RenderFragment ExternalIcon => @<span class="external"><span class="oi oi-external-link" aria-hidden="true"></span><span class="visually-hidden"> (opens in a new tab)</span></span>;
 
 	private void CloseNavMenu() => collapseNavMenu = true;
