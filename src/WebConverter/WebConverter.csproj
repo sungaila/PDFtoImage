@@ -73,8 +73,18 @@
 
 	<ItemGroup>
 		<Content Include="$(ProjectIconRoot)Icon.svg" Link="wwwroot\icon.svg" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_16.png" Link="wwwroot\icon-16.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_24.png" Link="wwwroot\icon-24.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_32.png" Link="wwwroot\icon-32.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_44.png" Link="wwwroot\icon-44.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_48.png" Link="wwwroot\icon-48.png" ContentRoot="$(ProjectIconRoot)" />
 		<Content Include="$(ProjectIconRoot)Icon_64.png" Link="wwwroot\icon-64.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_96.png" Link="wwwroot\icon-96.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_128.png" Link="wwwroot\icon-128.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_144.png" Link="wwwroot\icon-144.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_150.png" Link="wwwroot\icon-150.png" ContentRoot="$(ProjectIconRoot)" />
 		<Content Include="$(ProjectIconRoot)Icon_192.png" Link="wwwroot\icon-192.png" ContentRoot="$(ProjectIconRoot)" />
+		<Content Include="$(ProjectIconRoot)Icon_256.png" Link="wwwroot\icon-256.png" ContentRoot="$(ProjectIconRoot)" />
 		<Content Include="$(ProjectIconRoot)Icon.png" Link="wwwroot\icon-512.png" ContentRoot="$(ProjectIconRoot)" />
 		<Content Include="$(ProjectIconRoot)Icon_Monochrome.svg" Link="wwwroot\icon-monochrome.svg" ContentRoot="$(ProjectIconRoot)" />
 	</ItemGroup>

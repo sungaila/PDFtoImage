@@ -93,7 +93,6 @@
 
 .nav-link {
     width: 100%;
-    padding: .5rem 1rem;
     border: 0;
     background: transparent;
 }
@@ -126,6 +125,7 @@
     }
 
     .nav-item ::deep .nav-link {
+        padding: .5rem 1rem;
         color: white;
         border-radius: 4px;
         height: 3rem;
