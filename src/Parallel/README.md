@@ -5,6 +5,8 @@
 
 True parallel PDF rendering for [PDFtoImage](https://www.nuget.org/packages/PDFtoImage/) by distributing PDFium work across isolated worker processes.
 
+See the [Parallel guides](https://github.com/sungaila/PDFtoImage/wiki/Parallel-Overview) for console and Worker Service examples or browse the [API reference](https://github.com/sungaila/PDFtoImage/wiki/Parallel-API).
+
 ## What this library provides
 PDFium is not thread-safe, so parallel rendering requires multiple processes. PDFtoImage.Parallel provides a simple stream-to-[`SKBitmap`](https://learn.microsoft.com/en-us/dotnet/api/skiasharp.skbitmap?view=skiasharp) API and hides the process orchestration behind it.
 
@@ -244,67 +246,6 @@ CoreCLR uses a startup hook. Leave `System.StartupHookProvider.IsSupported` enab
 
 When an apphost is available, the library can launch the application's executable directly. For managed applications published without an apphost, it can fall back to `dotnet exec`. In that case, ensure the worker's environment can resolve `dotnet` and that the application files and the appropriate runtime are available. Test an actual render from the published application under the same identity and process restrictions used in production. A successful application startup alone does not exercise worker startup.
 
-## Minimal ASP.NET Core example
+## ASP.NET Core examples
 
-Use this as `Program.cs` in a .NET 11 ASP.NET Core project that references `PDFtoImage.Parallel`. The only route, `POST /render`, reads a PDF from the raw request body and returns the first page as a PNG. A singleton processor uses memory-mapped transfer, explicit worker timeouts, and a request-linked conversion deadline. The route maps input errors, limits, and worker failures to HTTP status codes before it sends the buffered PNG. For a public endpoint, also apply [host admission limits](#bound-request-admission-and-execution-in-the-host).
-
-```csharp
-using PDFtoImage.Parallel;
-
-const long maxPdfBytes = 16 * 1024 * 1024;
-var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = maxPdfBytes);
-builder.Services.AddSingleton<IParallelPdfProcessor>(_ => new ParallelPdfProcessor(new ProcessorOptions
-{
-    WorkerCount = 2,
-    TransferMode = ProcessorTransferMode.MemoryMappedFile,
-    WorkerStartupTimeout = TimeSpan.FromSeconds(10),
-    QueueTimeout = TimeSpan.FromSeconds(5),
-    RenderTimeout = TimeSpan.FromSeconds(15),
-    MaxPdfBytes = maxPdfBytes,
-    MaxPageCount = 200,
-    MaxRenderPixels = 10_000_000
-}));
-
-var app = builder.Build();
-app.MapPost("/render", async Task<IResult> (HttpContext http, IParallelPdfProcessor processor) =>
-{
-    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
-    deadline.CancelAfter(TimeSpan.FromSeconds(30));
-    using var png = new MemoryStream();
-
-    try
-    {
-        await processor.EncodeAsync(http.Request.Body, png, ImageEncodingFormat.Png, leaveOpen: true,
-            options: new PDFtoImage.RenderOptions(Dpi: 150), cancellationToken: deadline.Token);
-        return Results.File(png.ToArray(), "image/png");
-    }
-    catch (BadHttpRequestException error)
-    {
-        return Results.StatusCode(error.StatusCode);
-    }
-    catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
-    {
-        return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
-    }
-    catch (OperationCanceledException) when (deadline.IsCancellationRequested)
-    {
-        return Results.StatusCode(504);
-    }
-    catch (ParallelConversionException error)
-    {
-        return Results.StatusCode(error.Error switch
-        {
-            ParallelConversionError.InvalidDocument => 400,
-            ParallelConversionError.PasswordRequired or ParallelConversionError.InvalidPassword or
-                ParallelConversionError.UnsupportedDocumentSecurity => 422,
-            ParallelConversionError.ResourceLimitExceeded => 413,
-            ParallelConversionError.Timeout when error.TimeoutPhase == ParallelTimeoutPhase.Render => 504,
-            ParallelConversionError.Timeout or ParallelConversionError.WorkerStartupFailed => 503,
-            ParallelConversionError.WorkerCrashed or ParallelConversionError.CommunicationFailed => 502,
-            _ => 500
-        });
-    }
-});
-app.Run();
-```
+Start with the [Minimal API](https://github.com/sungaila/PDFtoImage/wiki/Parallel-Example-Minimal-API) to return the first page as a PNG. For untrusted uploads, see the [public conversion service](https://github.com/sungaila/PDFtoImage/wiki/Parallel-Example-Public-Service) for request throttling, worker limits and deployment guidance.
