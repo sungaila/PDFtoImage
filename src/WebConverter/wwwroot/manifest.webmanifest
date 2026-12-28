@@ -5,6 +5,10 @@
   "start_url": "./",
   "background_color": "#FFFFFF",
   "theme_color": "#1B5E20",
+  "color_scheme_dark": {
+    "background_color": "#212529",
+    "theme_color": "#1B5E20"
+  },
   "description": "Converts PDF files into images.",
   "lang": "en",
   "categories": [ "utilities" ],
@@ -22,6 +26,11 @@
       "platform": "play",
       "url": "https://play.google.com/store/apps/details?id=de.sungaila.pdftoimage",
       "id": "de.sungaila.pdftoimage"
+    },
+    {
+      "platform": "webapp",
+      "url": "./manifest.webmanifest",
+      "id": "https://www.sungaila.de/Sungaila.PDFtoImage"
     }
   ],
   "scope": "./",
@@ -55,6 +64,7 @@
   "file_handlers": [
     {
       "action": "./",
+      "launch_type": "multiple-clients",
       "accept": {
         "application/pdf": [ ".pdf" ]
       }
