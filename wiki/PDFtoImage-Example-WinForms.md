@@ -90,6 +90,9 @@ public partial class Form1 : Form
 
 ## Replace `Form1.Designer.cs`
 
+<details>
+<summary>Show the complete designer file</summary>
+
 ```csharp
 namespace PdfViewer;
 
@@ -178,6 +181,8 @@ partial class Form1
     private PictureBox preview;
 }
 ```
+
+</details>
 
 ## Check the designer and run
 

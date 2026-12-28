@@ -109,7 +109,17 @@ sealed class Inbox(IParallelPdfProcessor pool, ILogger<Inbox> log) : BackgroundS
                         log.LogWarning("Cannot render {Name}: {Reason}", name, ex.Error);
                     }
                     catch (IOException) { log.LogWarning("I/O failure for {Name}", name); }
-                    finally { File.Delete(partial); }
+                    finally
+                    {
+                        try
+                        {
+                            File.Delete(partial);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            log.LogWarning(ex, "Cannot remove temporary output for {Name}", name);
+                        }
+                    }
                 });
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -126,7 +136,8 @@ Publishers should use the same rename convention to avoid half-written inputs. T
 
 Each section uses a self-contained publish. Choose the RID for your machine. Install the entire publish directory including native assets. Only register the main application. It needs permission to start child processes and use local pipes. Keep binaries read-only for the service identity and grant it write access to its data directory.
 
-### Windows x64
+<details>
+<summary>Windows x64</summary>
 
 Publish from the project directory.
 
@@ -148,7 +159,10 @@ Get-Service PdfWorker
 
 Check `C:\ProgramData\PdfWorker\in` and `out`. See **Event Viewer → Windows Logs → Application** for warnings. To stop and unregister, run `Stop-Service PdfWorker` followed by `sc.exe delete PdfWorker`.
 
-### Linux x64 with systemd
+</details>
+
+<details>
+<summary>Linux x64 with systemd</summary>
 
 Publish for a glibc distribution and install the application. Use `linux-musl-x64` for musl where applicable.
 
@@ -191,7 +205,10 @@ sudo journalctl -u pdfworker -n 30
 
 Use `/var/lib/pdfworker/in` and `out`. Make test files readable by the service. To uninstall, run `sudo systemctl disable --now pdfworker`, remove the unit file you created and run `sudo systemctl daemon-reload`.
 
-### macOS 14 or later with launchd
+</details>
+
+<details>
+<summary>macOS 14 or later with launchd</summary>
 
 These commands target Apple silicon. Use `osx-x64` on Intel. Provision a dedicated unprivileged account named `pdfworker` first. The .NET Generic Host runs in the foreground and handles the termination signal from launchd.
 
@@ -236,6 +253,8 @@ sudo tail /var/db/pdfworker/output.log
 ```
 
 Use `/var/db/pdfworker/in` and `out`. To stop, run `sudo launchctl bootout system/com.example.pdfworker`. Remove the plist to prevent startup on the next boot.
+
+</details>
 
 ## Verify the installed service
 

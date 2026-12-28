@@ -163,13 +163,18 @@ $env:PDF_API_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGen
 dotnet build
 ```
 
-From that same shell start the app as a job so it inherits both variables. Use a small `document.pdf` and wait until the host is listening.
+From the same shell, start the app as a job so it inherits both variables.
 
 ```powershell
 $server = Start-Job -WorkingDirectory $PWD -ScriptBlock {
     dotnet run --no-build --no-launch-profile --urls http://127.0.0.1:5081
 }
 Receive-Job $server -Keep
+```
+
+Repeat `Receive-Job $server -Keep` until the output shows `Now listening on: http://127.0.0.1:5081`. Then put a small `document.pdf` in the project directory and send the request.
+
+```powershell
 $headers = @{ Authorization = "Bearer $env:PDF_API_KEY" }
 $url = "http://127.0.0.1:5081/render?page=0&format=jpeg"
 Invoke-WebRequest -Method Post -Uri $url -Headers $headers -ContentType application/pdf -InFile document.pdf -OutFile first.jpg
@@ -181,14 +186,14 @@ Check the JPEG. Omit the header to test 401, change the content type to test 415
 
 | Layer | Budget and rationale |
 | --- | --- |
-| Admission | The shared key represents one client. Four active requests cover upload, processing and delivery. A fifth is rejected immediately. The 30 requests per minute policy limits sustained work per instance. The processor's queue timeout alone cannot bound incoming uploads. |
-| Pool | Two workers and two slots allow two operations at once. The per-document limit matters for multi-page enumerations if added later. One call here requests exactly one page. |
-| Storage | File-backed transfer uses the private directory for input and encoded results. File reuse is disabled as a precaution for future file inputs. It has no effect on a normal HTTP request stream. |
-| Raster | At 144 DPI an A4 page uses roughly 2 million pixels. The two raster limits bound each final bitmap to 4 million pixels and 16 MB. A document can have up to 100 pages. The server rejects oversized pages before allocating the final raster. |
-| Time | Startup, slot acquisition and each worker operation have separate deadlines. The request timeout covers the full endpoint and propagates through the bound token. Cancellation is cooperative. A disconnected client may never receive a response. |
-| Recycling | Retire a worker after 20 minutes or 200 operations, whichever comes first. Recycling does not cap memory during an operation. |
+| Admission | The middleware caps active requests through delivery. The per-minute quota is shared by clients of one instance. Both limits reject excess requests immediately. |
+| Pool | Four requests can be active while at most two worker operations run. `MaxParallelismPerDocument` only affects multi-page enumerations. |
+| Storage | File-backed transfer stages PDFs and encoded results in the private directory. `ReuseFileStream` has no effect on the HTTP request stream. |
+| Raster | An A4 page at 144 DPI uses about 2 million pixels. The processor checks both raster limits before allocating the final bitmap. |
+| Time | Startup, slot acquisition and each worker operation have separate deadlines. The request timeout reaches the endpoint through its cancellation token. |
+| Recycling | The first of the age and job-count limits retires the worker. Use an OS memory limit to cap memory during an operation. |
 
-The endpoint buffers the encoded result before sending headers so conversion errors can return a status. The 16 MiB response limit applies after encoding. Budget for the encoded buffer, its copy, native allocations and slow downloads in addition to the raster. PNG is lossless and has no quality option. JPEG and WebP use quality 85. Test limits on representative machines.
+The endpoint buffers the result so conversion failures can return an HTTP error before image headers go out. The 16 MiB response limit is checked after encoding. Budget for the buffer, its copy, native allocations and slow downloads.
 
 ## Before accepting public traffic
 
