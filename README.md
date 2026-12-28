@@ -13,6 +13,8 @@
 
 A .NET library for rendering PDF files as images.
 
+Explore the [wiki](https://github.com/sungaila/PDFtoImage/wiki), [PDFtoImage guides](https://github.com/sungaila/PDFtoImage/wiki/PDFtoImage-Overview) and [API reference](https://github.com/sungaila/PDFtoImage/wiki/PDFtoImage-API).
+
 PDFtoImage uses [PDFium](https://pdfium.googlesource.com/pdfium/) for rendering and [SkiaSharp](https://github.com/mono/SkiaSharp) for images.
 
 ## Getting started
@@ -55,4 +57,4 @@ https://github.com/sungaila/PDFtoImage.git?path=etc/UnityPackage
 * [Windows UI Library 3 (WinUI 3)](https://learn.microsoft.com/en-us/windows/apps/winui/winui3/)
 
 ## Parallel rendering
-PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/). It runs PDFium in separate worker processes; see the [Parallel README](src/Parallel/README.md) for examples.
+PDFium is not thread-safe, so PDFtoImage serializes PDFium calls within each process. For parallel rendering on .NET 11 or later, use [PDFtoImage.Parallel](https://www.nuget.org/packages/PDFtoImage.Parallel/). It runs PDFium in separate worker processes. See the [Parallel guides](https://github.com/sungaila/PDFtoImage/wiki/Parallel-Overview) for console, Worker Service and ASP.NET Core examples.

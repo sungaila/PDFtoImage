@@ -1,0 +1,104 @@
+name: Wiki API reference
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          # DefaultDocumentation runs on .NET 10. The libraries target .NET 11.
+          dotnet-version: |
+            10.x
+            11.x
+      - name: Build both libraries through the Parallel project reference
+        run: dotnet build src/Parallel/Parallel.csproj -c Release -f net11.0 -p:BuildDesktopOnly=true -p:CopyLocalLockFileAssemblies=true
+
+      - name: Generate the API reference
+        shell: bash
+        env:
+          WIKI_URL: ${{ github.server_url }}/${{ github.repository }}/wiki/
+        run: |
+          dotnet tool install DefaultDocumentation.Console --version 1.2.6 --tool-path "$RUNNER_TEMP/tools"
+          tool="$RUNNER_TEMP/tools/defaultdocumentation"
+          bin="$GITHUB_WORKSPACE/src/Parallel/bin/Release/net11.0"
+          config=.github/DefaultDocumentation.json
+          test -s "$bin/PDFtoImage.xml"
+          test -s "$bin/PDFtoImage.Parallel.xml"
+
+          # The generator cleans its output directory on every invocation.
+          "$tool" -j "$config" -a "$bin/PDFtoImage.dll" -n PDFtoImage-API \
+            -o "$RUNNER_TEMP/core" -l "$RUNNER_TEMP/links.txt" -b "$WIKI_URL"
+          "$tool" -j "$config" -a "$bin/PDFtoImage.Parallel.dll" -n Parallel-API \
+            -o "$RUNNER_TEMP/parallel" -e "$RUNNER_TEMP/links.txt"
+
+          mkdir api
+          cp "$RUNNER_TEMP/core/"*.md "$RUNNER_TEMP/parallel/"*.md api/
+          test -s api/PDFtoImage-API.md
+          test -s api/Parallel-API.md
+          # PublicApiAnalyzers records each type on a line without a member signature.
+          grep -hE '^PDFtoImage\.[^ ]+$' src/PDFtoImage/PublicAPI/net11.0/PublicAPI.*.txt src/Parallel/PublicAPI.*.txt | tr -d '\r' |
+            while IFS= read -r type; do
+              test -s "api/$type.md" || { echo "::error::Missing API page for $type"; exit 1; }
+            done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wiki-api
+          path: api/*.md
+          if-no-files-found: error
+
+  publish:
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: wiki-api
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wiki-api
+          path: generated/api
+      # GitHub requires an initial wiki page before the .wiki repository can be cloned.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Synchronize only the reserved API directory
+        shell: bash
+        run: |
+          test -s generated/api/PDFtoImage-API.md
+          test -s generated/api/Parallel-API.md
+          test -s generated/api/PDFtoImage.Conversion.md
+          test -s generated/api/PDFtoImage.Parallel.ParallelPdfProcessor.md
+          test ! -L wiki/api
+          # Stage additions, edits and removals from the artifact, never from the wiki root.
+          git -C wiki --work-tree="$GITHUB_WORKSPACE/generated" add -A -- api/
+
+      - name: Publish changes unless master has moved
+        working-directory: wiki
+        shell: bash
+        run: |
+          if git diff --cached --quiet; then
+            echo "API reference unchanged."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update API reference from $GITHUB_SHA"
+          current=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/master | cut -f1)
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            git push origin HEAD
+          else
+            echo "Skipping obsolete build of $GITHUB_SHA."
+          fi
