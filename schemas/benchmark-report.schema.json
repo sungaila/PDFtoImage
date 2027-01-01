@@ -114,6 +114,13 @@
           "minimum": 0,
           "description": "Pages in the workload or document, as declared by the scenario."
         },
+        "group": { "type": "string" },
+        "groupLabel": { "type": "string" },
+        "label": { "type": "string" },
+        "parallel": { "type": "boolean" },
+        "tiling": { "type": "boolean" },
+        "formFill": { "type": "boolean" },
+        "secondaryFixture": { "type": "string" },
         "pageIndex": {
           "type": "integer",
           "minimum": 0,
@@ -264,6 +271,11 @@
         "memory": {
           "$ref": "#/$defs/rss"
         },
+        "allocatedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Mean managed bytes allocated by the host process per query during the separate memory run."
+        },
         "memoryError": {
           "type": "string",
           "description": "Memory measurement failed. Timing can still be valid."
@@ -342,6 +354,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Maximum observed aggregate working set in bytes."
+        },
+        "retainedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Final sampled host and worker RSS after the raw bitmap sequence has been disposed."
         },
         "workers": {
           "type": "integer",
