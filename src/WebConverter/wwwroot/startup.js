@@ -95,12 +95,14 @@ async function supportsWasmExceptions() {
     }
 }
 
-async function startApp() {
-    if (!await supportsWasmExceptions()) {
-        showStartupError('This browser session does not support the WebAssembly features required by PDFtoImage. Open the app in a supported browser or browser profile.');
-        return;
-    }
+// Register offline support independently of the Blazor startup.
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).catch(error => {
+        console.warn('Offline conversion unavailable.', error);
+    });
+}
 
+if (await supportsWasmExceptions()) {
     try {
         await Blazor.start({
             loadBootResource(type, name) {
@@ -114,14 +116,6 @@ async function startApp() {
         console.error('PDFtoImage could not start.', error);
         showStartupError('Reload the page and check your connection.');
     }
-}
-
-void startApp();
-
-if ('serviceWorker' in navigator) {
-    try {
-        await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
-    } catch (error) {
-        console.warn('Offline conversion unavailable.', error);
-    }
+} else {
+    showStartupError('This browser session does not support the WebAssembly features required by PDFtoImage. Open the app in a supported browser or browser profile.');
 }
