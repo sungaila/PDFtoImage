@@ -58,6 +58,16 @@
                     <span><b class="light red" aria-hidden="true">×</b> Failed</span>
                     <span><b class="light" aria-hidden="true">—</b> Untested</span>
                 </div>
+                <div class="plots">
+                    <section>
+                        <h2>Compatibility history</h2>
+                        <p>Each point shows the worst result across all runners in that Canary run.</p>
+                        <p data-history-message>Loading compatibility history…</p>
+                        <div class="plot" data-history-plot hidden>
+                            <canvas data-history-chart role="img" aria-label="Worst runner result for each recent Canary run"></canvas>
+                        </div>
+                    </section>
+                </div>
             }
             else
             {
@@ -112,7 +122,7 @@
                 <div class="run-links">
                     <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
                     <span class="share-action">
-                        <a data-share title="Copy the link to this run" hidden>Share</a>
+                        <a data-share href="@($"{Kind}/run")" title="Copy the link to this run">Share</a>
                         <span class="share-feedback" data-share-status role="status"></span>
                     </span>
                 </div>
@@ -125,10 +135,13 @@
                     <h2 data-time-heading>@(Kind == "canary" ? "Version combinations" : "Time · ms")</h2>
                     <div class="plot"><canvas data-bars role="img" aria-label="Selected run comparison"></canvas></div>
                 </section>
-                <section>
-                    <h2>@(Kind == "canary" ? "Compatibility history" : "Sampled peak RSS per job · MiB")</h2>
-                    <div class="plot"><canvas data-second role="img" aria-label="@(Kind == "canary" ? "Results over time" : "Sampled peak RSS comparison")"></canvas></div>
-                </section>
+                @if (Kind == "benchmark")
+                {
+                    <section>
+                        <h2>Sampled peak RSS per job · MiB</h2>
+                        <div class="plot"><canvas data-second role="img" aria-label="Sampled peak RSS comparison"></canvas></div>
+                    </section>
+                }
             </div>
             <div class="toolbar">
                 <button type="button" class="btn btn-sm btn-outline-secondary" data-more>Load older runs</button>

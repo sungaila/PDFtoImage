@@ -68,14 +68,55 @@ globalThis.toggleTheme = () => {
     theme.bsTheme = theme.bsTheme === 'dark' ? 'light' : 'dark';
 };
 
-Blazor.start({
-    loadBootResource(type, name) {
-        // The SDK emits the fingerprinted dotnet.js URL in the preload link.
-        if (type === 'dotnetjs' && name === 'dotnet.js')
-            return document.querySelector('link[rel="preload"][as="script"][href^="_framework/dotnet."]').href;
-        return null;
+function showStartupError(message) {
+    const startup = document.getElementById('startup');
+    if (!startup) return;
+
+    const alert = document.getElementById('startup-error');
+    alert.querySelector('[data-startup-description]').textContent = message;
+    document.getElementById('startup-loading').hidden = true;
+    startup.setAttribute('aria-busy', 'false');
+    startup.setAttribute('aria-label', 'PDFtoImage startup');
+    alert.hidden = false;
+}
+
+async function supportsWasmExceptions() {
+    // A module with a try_table and a catch_ref target of type exnref.
+    const probe = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0,
+        1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 13, 3, 1, 0, 0,
+        10, 18, 1, 16, 0, 2, 105, 31, 64, 1, 1, 0, 0, 8, 0, 11, 0, 11, 26, 11
+    ]);
+    try {
+        await WebAssembly.compile(probe);
+        return true;
+    } catch {
+        return false;
     }
-});
+}
+
+async function startApp() {
+    if (!await supportsWasmExceptions()) {
+        showStartupError('This browser session does not support the WebAssembly features required by PDFtoImage. Open the app in a supported browser or browser profile.');
+        return;
+    }
+
+    try {
+        await Blazor.start({
+            loadBootResource(type, name) {
+                // The SDK emits the fingerprinted dotnet.js URL in the preload link.
+                if (type === 'dotnetjs' && name === 'dotnet.js')
+                    return document.querySelector('link[rel="preload"][as="script"][href^="_framework/dotnet."]').href;
+                return null;
+            }
+        });
+    } catch (error) {
+        console.error('PDFtoImage could not start.', error);
+        showStartupError('Reload the page and check your connection.');
+    }
+}
+
+void startApp();
 
 if ('serviceWorker' in navigator) {
     try {

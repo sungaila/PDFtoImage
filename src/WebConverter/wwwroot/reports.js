@@ -73,10 +73,7 @@ function versions(row) {
     return `PDFtoImage ${v.Core}${v.Parallel ? ' · Parallel ' + v.Parallel : ''} · PDFium ${v.Pdfium} · SkiaSharp ${v.Skia}`;
 }
 
-function canaryView(ui, run, history) {
-    const selected = r => r.reports.find(p => p.platform === ui.platform.value);
-    const report = selected(run);
-    const historicalReports = history.map(selected);
+function canaryView(ui, report) {
     ui.context.textContent = [
         platforms[report.platform], report.arch, states[report.status], report.image,
         `${report.rows.filter(r => r.reused).length} reused combinations`
@@ -102,11 +99,7 @@ function canaryView(ui, run, history) {
         bars: { labels: tfms.map(framework), datasets: Object.keys(colors).map(status => ({
             label: states[status], backgroundColor: colors[status],
             data: tfms.map(tfm => count(report.rows.filter(r => r.runtime.tfm === tfm), status))
-        })) },
-        lines: Object.keys(colors).map(status => ({
-            label: states[status], borderColor: colors[status], backgroundColor: colors[status],
-            data: historicalReports.map(r => r?.rows.length ? count(r.rows, status) : null)
-        }))
+        })) }
     };
 }
 
@@ -250,20 +243,22 @@ function validRun(run, id, canary) {
             Array.isArray(report.errors) && Array.isArray(report.rows) && report.rows.every(row => validRow(row, canary)));
 }
 
-function createPlot(canvas, { type, data, stacked = false, single = false, callbacks, plugins = [] }) {
+function createPlot(canvas, { type, data, stacked = false, single = false, callbacks, plugins = [], statusLabels }) {
     const color = getComputedStyle(canvas).color;
     return new Chart(canvas, {
         type, data, plugins, options: {
             responsive: true, maintainAspectRatio: false, animation: false, color,
             interaction: { intersect: false, mode: 'index' },
             plugins: {
-                legend: { display: !single, position: 'bottom', labels: { boxWidth: 12, color, usePointStyle: type === 'line' } },
+                legend: { display: !single && !statusLabels, position: 'bottom', labels: { boxWidth: 12, color, usePointStyle: type === 'line' } },
                 tooltip: { callbacks, displayColors: !single, bodyFont: { size: 11 } }
             },
             scales: {
                 x: { stacked, offset: type === 'bar' || single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
-                y: { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
-                    grid: { color: 'rgba(125,135,145,.2)' } }
+                y: statusLabels
+                    ? { type: 'category', labels: statusLabels, offset: true, ticks: { color } }
+                    : { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
+                        grid: { color: 'rgba(125,135,145,.2)' } }
             }
         }
     });
@@ -332,7 +327,8 @@ export function mount(host, kind, navigation, address) {
     const ui = {};
     for (const name of ['state', 'content', 'run', 'context', 'platform', 'runtime', 'scenario', 'job', 'columns',
         'rows', 'details', 'errors', 'second', 'bars', 'refresh', 'range', 'more', 'summary', 'message', 'runner', 'workload',
-        'dpi', 'overview-dpi', 'time-heading', 'share', 'share-status', 'share-url'])
+        'dpi', 'overview-dpi', 'time-heading', 'share', 'share-status', 'share-url',
+        'history-chart', 'history-message', 'history-plot'])
         ui[name] = host.querySelector('[data-' + name + ']');
 
     const controller = new AbortController();
@@ -345,6 +341,8 @@ export function mount(host, kind, navigation, address) {
     let currentPath = reportPath(kind, route.run ? route.selection : null);
     let selectionErrors = [];
     let history = [];
+    let canaryHistory = [];
+    let canaryHistoryUnavailable = false;
     let summary;
     let cachedSummary = false;
     let cachedRuns = false;
@@ -402,25 +400,61 @@ export function mount(host, kind, navigation, address) {
             [...r.errors, ...r.rows.map(row => row.error).filter(Boolean)].map(message => platforms[r.platform] + ' · ' + message)
         );
         for (const box of [ui.columns, ui.rows, ui.details]) box.replaceChildren();
-        const chronological = history.slice().reverse();
-        const view = canary ? canaryView(ui, run, chronological) : benchmarkView(ui, run, wanted, selectFilter);
+        const view = canary ? canaryView(ui, run.reports.find(r => r.platform === ui.platform.value))
+            : benchmarkView(ui, run, wanted, selectFilter);
         ui.errors.textContent = [...selectionErrors, ...issues].join('\n');
-        setShareUrl(selectionErrors.length ? null : new URL(reportPath(kind, readSelection()), document.baseURI).href);
+        ui.share.href = new URL(reportPath(kind, readSelection()), document.baseURI).href;
         if (!globalThis.Chart) {
             ui.errors.append('\nCharts unavailable. Results are listed below.');
             return;
         }
         plot(ui.bars, { type: 'bar', data: view.bars, stacked: canary });
-        plot(ui.second, canary
-            ? { type: 'line', data: { labels: chronological.map(r => r.date.slice(0, 10)), datasets: view.lines } }
-            : { type: 'bar', data: view.memory });
+        if (!canary) plot(ui.second, { type: 'bar', data: view.memory });
+    }
+
+    function drawCanaryHistory() {
+        const runs = canaryHistory.slice().reverse();
+        const hasResults = runs.some(run => Object.hasOwn(states, run.status));
+        const chartReady = hasResults && Boolean(globalThis.Chart);
+        ui['history-plot'].hidden = !chartReady;
+        const message = ui['history-message'];
+        message.hidden = chartReady;
+        if (!chartReady) {
+            message.textContent = canaryHistoryUnavailable || hasResults
+                ? 'Compatibility history unavailable.' : 'No compatibility history available yet.';
+            return;
+        }
+
+        // The archive already pools runner results, including runner failures.
+        plot(ui['history-chart'], {
+            type: 'line',
+            statusLabels: [states.red, states.yellow, states.green],
+            callbacks: {
+                title: items => {
+                    const run = runs[items[0].dataIndex];
+                    return dateTime(run.date) + ' · #' + run.id;
+                },
+                label: item => item.raw
+            },
+            data: {
+                labels: runs.map(run => run.date.slice(0, 10)),
+                datasets: [{
+                    data: runs.map(run => states[run.status] ?? null),
+                    pointBackgroundColor: runs.map(run => colors[run.status] ?? 'transparent'),
+                    pointBorderColor: runs.map(run => colors[run.status] ?? 'transparent'),
+                    pointRadius: 4, showLine: false
+                }]
+            }
+        });
     }
 
     function draw(wanted = route.selection) {
         clearPlots();
         if (overview.hidden) {
             if (history.length) drawRun(wanted);
-        } else if (!canary && summary?.series?.length && globalThis.Chart) {
+        } else if (canary && summary?.packages) {
+            drawCanaryHistory();
+        } else if (summary?.series?.length && globalThis.Chart) {
             const series = selectSeries(ui, summary.series);
             const metrics = series.modes ?? benchmarkGroups[series.group].modes;
             benchmarkSummary(overview, series, metrics, series.names ?? modes, plot);
@@ -449,8 +483,19 @@ export function mount(host, kind, navigation, address) {
             ui.message.textContent = 'No measurements available yet.';
             return;
         }
-        if (canary) canarySummary(overview, summary, states);
-        else await charts();
+        if (!canary) {
+            await charts();
+            return;
+        }
+        canarySummary(overview, summary, states);
+        if (refresh || !records.length) {
+            try {
+                await fetchRuns(false, current);
+            } catch {
+                if (current()) canaryHistoryUnavailable = true;
+            }
+        }
+        await charts().catch(() => {});
     }
 
     async function loadBatch(records) {
@@ -491,7 +536,13 @@ export function mount(host, kind, navigation, address) {
         }
         const data = await loadBatch(entries);
         if (!current()) return;
-        if (!append) records = entries;
+        if (!append) {
+            records = entries;
+            if (canary) {
+                canaryHistory = data.results;
+                canaryHistoryUnavailable = entries.length > 0 && !data.results.length;
+            }
+        }
         cachedRuns = cached;
         remaining = entries.slice(data.offset);
         const runs = append ? [...history, ...data.results] : data.results;
@@ -527,7 +578,6 @@ export function mount(host, kind, navigation, address) {
         }
         listRuns(id);
         ui.content.hidden = !history.length;
-        setShareUrl(null);
         host.querySelector('#run').classList.toggle('missing-run', missingRun);
         if (missingRun) {
             ui.state.textContent = 'Run ' + id + ' is unavailable. Select another run or refresh.';
@@ -547,7 +597,6 @@ export function mount(host, kind, navigation, address) {
         const current = () => id === generation && !controller.signal.aborted;
         clearPlots();
         ui.refresh.disabled = ui.more.disabled = true;
-        setShareUrl(null);
         ui.state.textContent = 'Loading results…';
         ui.message.textContent = '';
         try {
@@ -615,12 +664,6 @@ export function mount(host, kind, navigation, address) {
         drawRun(selection);
         updateUrl(readSelection());
     };
-    function setShareUrl(url) {
-        if (url) ui.share.href = url;
-        else ui.share.removeAttribute('href');
-        ui.share.hidden = !url;
-    }
-
     ui.share.onclick = async event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -647,6 +690,7 @@ export function mount(host, kind, navigation, address) {
             if (path === currentPath) return;
             currentPath = path;
             route = next;
+            if (next.run) ui.share.href = new URL(path, document.baseURI).href;
             activate(route.run);
             ui['share-status'].textContent = '';
             ui['share-url'].hidden = true;

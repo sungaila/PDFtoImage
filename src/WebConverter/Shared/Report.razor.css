@@ -113,7 +113,7 @@
 .report ::deep .light.yellow { background: #f7c74d; color: #442d00; }
 .report ::deep .light.red { background: #bf363e; color: white; }
 .key .light { width: 1.16rem; height: 1.16rem; font-size: .8rem; }
-#overview .filters { border: 0; padding: 0; }
+#overview .filters { padding: 0; }
 .trend { margin-bottom: 1.6rem; }
 .trend-heading { margin-bottom: .8rem; gap: .45rem .8rem; }
 .trend-heading h2 { margin: 0; }
@@ -153,7 +153,7 @@ h2 { font-size: 1.12rem; font-weight: 600; }
 header p { margin: 0; }
 p, .toolbar { color: var(--bs-secondary-color); font-size: .92rem; }
 a { color: var(--bs-link-color); }
-.filters { align-items: end; padding: 1rem 0; border-top: 1px solid var(--bs-border-color); }
+.filters { align-items: end; padding-bottom: .5rem; }
 .filters label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 600; }
 .run-links, .share-action {
     display: inline-flex;
