@@ -1,5 +1,6 @@
 import { benchmarkSummary, canarySummary, setupPins } from './report-overview.js';
 import { reportPath, reportRoute, validRunId } from './report-route.mjs';
+import { recentCanaryResults } from './canary-history.mjs';
 
 const colors = { green: '#198754', yellow: '#e5a317', red: '#d64550' };
 const states = { green: 'Passed', yellow: 'Bytes differ · identical pixels', red: 'Failed' };
@@ -256,7 +257,7 @@ function createPlot(canvas, { type, data, stacked = false, single = false, callb
             scales: {
                 x: { stacked, offset: type === 'bar' || single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
                 y: statusLabels
-                    ? { type: 'category', labels: statusLabels, offset: true, ticks: { color } }
+                    ? { type: 'category', labels: statusLabels, reverse: true, offset: true, ticks: { color } }
                     : { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
                         grid: { color: 'rgba(125,135,145,.2)' } }
             }
@@ -413,7 +414,7 @@ export function mount(host, kind, navigation, address) {
     }
 
     function drawCanaryHistory() {
-        const runs = canaryHistory.slice().reverse();
+        const runs = canaryHistory;
         const hasResults = runs.some(run => Object.hasOwn(states, run.status));
         const chartReady = hasResults && Boolean(globalThis.Chart);
         ui['history-plot'].hidden = !chartReady;
@@ -432,7 +433,7 @@ export function mount(host, kind, navigation, address) {
             callbacks: {
                 title: items => {
                     const run = runs[items[0].dataIndex];
-                    return dateTime(run.date) + ' · #' + run.id;
+                    return dateTime(run.date) + ' · #' + run.workflowId;
                 },
                 label: item => item.raw
             },
@@ -442,7 +443,7 @@ export function mount(host, kind, navigation, address) {
                     data: runs.map(run => states[run.status] ?? null),
                     pointBackgroundColor: runs.map(run => colors[run.status] ?? 'transparent'),
                     pointBorderColor: runs.map(run => colors[run.status] ?? 'transparent'),
-                    pointRadius: 4, showLine: false
+                    pointRadius: 4, borderColor: '#75808a', showLine: true
                 }]
             }
         });
@@ -539,8 +540,8 @@ export function mount(host, kind, navigation, address) {
         if (!append) {
             records = entries;
             if (canary) {
-                canaryHistory = data.results;
-                canaryHistoryUnavailable = entries.length > 0 && !data.results.length;
+                canaryHistory = recentCanaryResults(entries);
+                canaryHistoryUnavailable = entries.length > 0 && !canaryHistory.length;
             }
         }
         cachedRuns = cached;
