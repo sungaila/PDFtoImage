@@ -72,7 +72,7 @@ function compareMeasurements(pair, candidate, reference, show, include) {
             continue;
         }
         // A change to Parallel cannot explain a change in a serial workload.
-        if (pair.change === 'Parallel' && serial.has(mode)) continue;
+        if (pair.change === 'Parallel' && (serial.has(mode) || report.scenarios?.[mode]?.parallel === false)) continue;
         const result = timeChange(metric, baseline);
         pair.scenarios[mode] = { ...result, referenceMs: baseline.ms, candidateMs: metric.ms,
             referencePeakBytes: baseline.memory?.peakBytes, candidatePeakBytes: metric.memory?.peakBytes };

@@ -168,3 +168,8 @@ table { white-space: nowrap; font-size: .9rem; }
 .report ::deep pre { white-space: pre-wrap; margin: .75rem 0; }
 .report ::deep [data-errors] { color: var(--bs-danger-text-emphasis); white-space: pre-line; overflow-wrap: anywhere; }
 .report ::deep [data-state].stale { color: var(--bs-warning-text-emphasis); }
+
+.missing-run [data-content] > :not(.filters):not(.toolbar),
+.missing-run .filters > :not(:first-child) {
+    display: none;
+}

@@ -138,6 +138,10 @@
       "type": "object",
       "description": "Summary record for one archived workflow attempt.",
       "properties": {
+        "type": {
+          "const": "comparison",
+          "description": "Optional marker for a published manual benchmark comparison. Unmarked runs are regular."
+        },
         "id": {
           "$ref": "common.schema.json#/$defs/runId"
         },

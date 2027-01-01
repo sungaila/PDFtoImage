@@ -35,12 +35,13 @@ function resolve(t, kind, options = {}) {
         cwd, encoding: 'utf8',
         env: {
             ...process.env, GITHUB_REF: 'refs/heads/master', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_OUTPUT: output,
-            MONITOR_PUBLISH: '', MONITOR_SKIA: '', MONITOR_PDFIUM: '', MONITOR_SOURCE: '', MONITOR_COMPARISON: '', ...options
+            MONITOR_PUBLISH: '', MONITOR_PUBLISH_COMPARISON: '', MONITOR_SKIA: '', MONITOR_PDFIUM: '', MONITOR_SOURCE: '', MONITOR_COMPARISON: '', ...options
         }
     });
     const data = JSON.parse(readFileSync(join(cwd, 'monitoring/obj/plan.json'), 'utf8'));
-    assert.match(readFileSync(output, 'utf8'), new RegExp('^mode=' + data.mode + '$', 'm'));
-    return [result.status, data];
+    const log = readFileSync(output, 'utf8');
+    assert.match(log, new RegExp('^mode=' + data.mode + '$', 'm'));
+    return [result.status, data, log.match(/^publication=(\w+)$/m)?.[1]];
 }
 
 test('manual overrides accept exact NuGet previews and resolve a tag to a fixed commit', t => {
@@ -83,4 +84,25 @@ test('canary cache invalidates a changed runtime patch, Framework build or runne
     assert.equal(canReuse(report, framework), true);
     assert.equal(canReuse({ ...report, image: undefined }, runtime), false);
     assert.equal(canReuse(report, { tfm: 'net481' }), false);
+});
+
+test('comparison publication leaves the benchmark in selected measurement mode', t => {
+    const reference = { MONITOR_COMPARISON: 'v6.1.0' };
+    const [, privatePlan, privatePublication] = resolve(t, 'benchmark', reference);
+    assert.equal(privatePublication, undefined);
+    const options = { ...reference, MONITOR_PUBLISH_COMPARISON: 'true' };
+    const [exit, publicPlan, publication] = resolve(t, 'benchmark', options);
+    assert.equal(exit, 0);
+    assert.deepEqual(publicPlan, privatePlan);
+    assert.equal(publication, 'comparison');
+
+    for (const invalid of [{ GITHUB_REF: 'refs/heads/example' }, { MONITOR_PUBLISH: 'true' },
+        { MONITOR_COMPARISON: '' }, { GITHUB_EVENT_NAME: 'schedule' }]) {
+        const [code, plan, target] = resolve(t, 'benchmark', { ...options, ...invalid });
+        assert.equal(code, 1);
+        assert.match(plan.errors.inputs, /requires (a manual Benchmark on master|master and no version or source overrides)/);
+        assert.equal(target, undefined);
+    }
+    const [canary] = resolve(t, 'canary', { MONITOR_PUBLISH_COMPARISON: 'true' });
+    assert.equal(canary, 1);
 });

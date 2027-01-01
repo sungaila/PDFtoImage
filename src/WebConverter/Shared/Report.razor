@@ -1,5 +1,6 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <section class="report" @ref="host">
     <header>
@@ -63,6 +64,7 @@
                 <div class="filters">
                     <label>Runner <select class="form-select" data-runner></select></label>
                     <label>Scenario <select class="form-select" data-workload></select></label>
+                    <label hidden>Resolution <select class="form-select" data-overview-dpi></select></label>
                 </div>
                 <p class="intro">Each point shows the median across comparable runs. Runner hardware can vary.</p>
                 @foreach (var source in new[] { "release", "master" })
@@ -75,10 +77,13 @@
                             <span data-period></span>
                         </div>
                         <div class="pair">
-                            @foreach (var metric in new[] { "time", "memory" })
+                            @foreach (var (metric, title) in new[]
                             {
-                                var title = metric == "time" ? "Time per job · ms" : "Sampled peak RSS per job · MiB";
-                                <div class="panel">
+                                ("time", "Time · ms"), ("memory", "Sampled peak RSS · MiB"),
+                                ("allocated", "Allocated host bytes/query"), ("retained", "Final RSS · MiB")
+                            })
+                            {
+                                <div class="panel" hidden="@(metric is "allocated" or "retained")">
                                     <h3>@title</h3>
                                     <div class="plot">
                                         <canvas data-chart="@metric" role="img" aria-label="@title"></canvas>
@@ -102,14 +107,18 @@
                 {
                     <label>Runtime <select class="form-select" data-runtime></select></label>
                     <label>Scenario <select class="form-select" data-scenario></select></label>
+                    <label hidden>Resolution <select class="form-select" data-dpi></select></label>
                 }
                 <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
+                <button type="button" class="btn btn-link btn-sm" data-share disabled>Share</button>
+                <span data-share-status role="status"></span>
+                <input data-share-url type="url" aria-label="Run URL" readonly hidden />
             </div>
             <div data-errors role="alert"></div>
             <p data-context></p>
             <div class="plots">
                 <section>
-                    <h2>@(Kind == "canary" ? "Version combinations" : "Time per job · ms")</h2>
+                    <h2 data-time-heading>@(Kind == "canary" ? "Version combinations" : "Time · ms")</h2>
                     <div class="plot"><canvas data-bars role="img" aria-label="Selected run comparison"></canvas></div>
                 </section>
                 <section>
@@ -148,6 +157,7 @@
 
     private ElementReference host;
     private IJSObjectReference? report;
+    private DotNetObjectReference<Report>? self;
     private string status = "Loading results…";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -156,7 +166,9 @@
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./reports.js");
-            report = await module.InvokeAsync<IJSObjectReference>("mount", host, Kind);
+            self = DotNetObjectReference.Create(this);
+            report = await module.InvokeAsync<IJSObjectReference>("mount", host, Kind, self, Navigation.Uri);
+            Navigation.LocationChanged += OnLocationChanged;
         }
         catch (JSException)
         {
@@ -165,8 +177,30 @@
         }
     }
 
+    [JSInvokable]
+    public void NavigateReport(string path, bool replace)
+    {
+        if (path == Kind || path == Kind + "/run" || path.StartsWith(Kind + "/run?", StringComparison.Ordinal))
+            Navigation.NavigateTo(path, replace: replace);
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        var path = Navigation.ToBaseRelativePath(args.Location).Split('?', '#')[0];
+        if (report == null || (path != Kind && path != Kind + "/run"))
+            return;
+        try
+        {
+            await report.InvokeVoidAsync("locationChanged", args.Location);
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
+        self?.Dispose();
         if (report == null) return;
         try
         {

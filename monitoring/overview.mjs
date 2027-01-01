@@ -6,8 +6,28 @@ const compareVersion = new Intl.Collator('en', { numeric: true }).compare;
 const statuses = ['green', 'yellow', 'red'];
 const scenarios = {
     jpeg: ['jpeg', 'cold', 'warm'],
-    encoding: ['encoding-async-jpeg', 'encoding-async-png', 'encoding-async-webp']
+    encoding: ['encoding-async-jpeg', 'encoding-async-png', 'encoding-async-webp'],
+    pages: ['pages'],
+    sizes: ['sizes', 'sizes-parallel'],
+    render: ['render-async', 'render-async-cold', 'render-async-warm']
 };
+const serialModes = new Set(['jpeg', 'pages', 'sizes', 'render-async']);
+const pointLimit = 50;
+
+function benchmarkGroups(definitions = {}) {
+    const groups = new Map(Object.entries(scenarios).map(([group, modes]) => [group, { group, modes }]));
+    for (const [mode, definition] of Object.entries(definitions)) {
+        const { group, groupLabel, label, dpi } = definition;
+        if (!group || !label) continue;
+        const resolution = group === 'tiling-dpi' ? dpi : undefined;
+        const key = resolution ? group + '-' + resolution : group;
+        if (!groups.has(key)) groups.set(key, { group, label: groupLabel, dpi: resolution, modes: [], names: {} });
+        const entry = groups.get(key);
+        entry.modes.push(mode);
+        entry.names[mode] = label;
+    }
+    return groups.values();
+}
 
 function readRun(directory, id) {
     try {
@@ -20,16 +40,22 @@ function readRun(directory, id) {
 
 // The index is newest first, including retries. Keep only the small contributions
 // to the overview in memory, not the package graphs and individual test failures.
-function* reports(directory, runs) {
+function* reports(directory, runs, benchmark) {
     const seen = new Set();
+    const seenReports = new Set();
+    const dates = new Map(runs.map(run => [run.id, run.date]));
     for (const { id } of runs) {
         if (!/^\d+-\d+$/.test(id) || seen.has(id)) continue;
         seen.add(id);
         const run = readRun(directory, id);
         if (run?.id !== id || !Array.isArray(run.reports) || typeof run.date !== 'string' || !Number.isFinite(Date.parse(run.date))) continue;
         for (const report of run.reports) {
-            if (report?.arch && ['Win32', 'Linux', 'macOS'].includes(report.platform) && Array.isArray(report.rows))
-                yield { report, date: run.date };
+            if (!report?.arch || !['Win32', 'Linux', 'macOS'].includes(report.platform) || !Array.isArray(report.rows)) continue;
+            const source = report.runId && report.attempt ? report.runId + '-' + report.attempt : id;
+            const reportKey = source + '/' + report.platform + '/' + report.arch;
+            if (benchmark && seenReports.has(reportKey)) continue;
+            seenReports.add(reportKey);
+            yield { report, date: benchmark ? dates.get(source) ?? run.date : run.date };
         }
     }
 }
@@ -124,13 +150,21 @@ function sample(metric, values) {
         values.peaks.push(memory.peakBytes);
         if (memory.limitedCoverage) values.limitedCoverage = true;
     }
+    if (!metric.memoryError && Number.isFinite(metric.allocatedBytes))
+        (values.allocations ??= []).push(metric.allocatedBytes);
+    if (!metric.memoryError && Number.isFinite(memory?.retainedBytes))
+        (values.retained ??= []).push(memory.retainedBytes);
 }
 
 function summary(values) {
     return {
         ms: median(values.times), timeRuns: values.times.length,
         peakBytes: median(values.peaks), memoryRuns: values.peaks.length,
-        limitedCoverage: values.limitedCoverage
+        limitedCoverage: values.limitedCoverage,
+        allocatedBytes: values.allocations?.length ? median(values.allocations) : undefined,
+        allocatedRuns: values.allocations?.length,
+        retainedBytes: values.retained?.length ? median(values.retained) : undefined,
+        retainedRuns: values.retained?.length
     };
 }
 
@@ -149,20 +183,24 @@ function serialKey({ Core, Skia, Pdfium }) {
     return [Core, Skia, Pdfium].join('/');
 }
 
-function addBuild(series, row, metrics, modes, date) {
+function addBuild(series, report, row, metrics, modes, date) {
     const { Core, Parallel, Skia, Pdfium } = row.versions;
     const source = row.label === 'master';
-    const key = JSON.stringify([source ? row.sha : Core, source ? null : Parallel, Skia, Pdfium]);
+    const isSerial = mode => serialModes.has(mode) || report.scenarios?.[mode]?.parallel === false;
+    const serialOnly = modes.every(isSerial);
+    const key = JSON.stringify([source ? row.sha : Core, source || serialOnly ? null : Parallel, Skia, Pdfium]);
     const builds = source ? series.master : series.release;
     const point = builds.get(key) ?? { versions: row.versions, sha: row.sha, date, measurements: {} };
     if (date < point.date) point.date = date;
     builds.set(key, point);
     for (const mode of modes) {
-        if (mode !== 'jpeg' && !Parallel) continue;
-        if (!source && mode === 'jpeg') {
+        if (!isSerial(mode) && !Parallel) continue;
+        if (!source && isSerial(mode) && !serialOnly) {
             const id = serialKey(row.versions);
-            if (!series.serial.has(id)) series.serial.set(id, { times: [], peaks: [] });
-            sample(metrics[mode], series.serial.get(id));
+            if (!series.serial.has(id)) series.serial.set(id, {});
+            const byMode = series.serial.get(id);
+            byMode[mode] ??= { times: [], peaks: [] };
+            sample(metrics[mode], byMode[mode]);
         } else {
             point.measurements[mode] ??= { times: [], peaks: [] };
             sample(metrics[mode], point.measurements[mode]);
@@ -172,19 +210,20 @@ function addBuild(series, row, metrics, modes, date) {
 
 function addRow(groups, report, row, date) {
     const tfm = row.runtime?.tfm;
-    if (!/^net\d+\.\d+$/.test(tfm) || !validVersions(row.versions) || row.skipped) return;
+    if (!/^net(?:\d+\.\d+|481)$/.test(tfm) || !validVersions(row.versions) || row.skipped) return;
     const metrics = measurements(report, row);
     if (!metrics) return;
     const { platform, arch } = report;
-    for (const [group, modes] of Object.entries(scenarios)) {
+    for (const entry of benchmarkGroups(report.scenarios)) {
+        const { group, modes, dpi } = entry;
         if (!modes.some(mode => metrics[mode])) continue;
         const signature = scenarioKey(report, modes);
         if (!signature.some(Boolean)) continue;
-        const key = JSON.stringify([platform, arch, tfm, group, signature]);
+        const key = JSON.stringify([platform, arch, tfm, group, dpi, signature]);
         if (!groups.has(key)) groups.set(key, {
-            platform, arch, tfm, group, release: new Map(), master: new Map(), serial: new Map()
+            platform, arch, tfm, group, entry, release: new Map(), master: new Map(), serial: new Map()
         });
-        addBuild(groups.get(key), row, metrics, modes, date);
+        addBuild(groups.get(key), report, row, metrics, modes, date);
     }
 }
 
@@ -196,7 +235,7 @@ function points(builds, serial) {
         // A Parallel-only update must not duplicate the serial point for the same Core release.
         for (const point of ordered) {
             const id = serialKey(point.versions);
-            if (serial.has(id)) point.measurements.jpeg = serial.get(id);
+            if (serial.has(id)) Object.assign(point.measurements, serial.get(id));
             serial.delete(id);
         }
     } else {
@@ -205,7 +244,7 @@ function points(builds, serial) {
     return ordered.map(point => {
         const metrics = Object.entries(point.measurements).filter(([, m]) => m.times.length || m.peaks.length);
         return { ...point, measurements: Object.fromEntries(metrics.map(([key, m]) => [key, summary(m)])) };
-    });
+    }).filter(point => Object.keys(point.measurements).length).slice(-pointLimit);
 }
 
 function benchmarkOverview(history) {
@@ -220,9 +259,10 @@ function benchmarkOverview(history) {
         }
     }
     const series = [];
-    for (const { platform, arch, tfm, group, release, master, serial } of groups.values()) {
+    for (const { platform, arch, tfm, group, entry, release, master, serial } of groups.values()) {
         series.push({
             platform, arch, tfm, group,
+            ...(entry.names ? { label: entry.label, modes: entry.modes, names: entry.names, dpi: entry.dpi } : {}),
             release: points(release, serial), master: points(master)
         });
     }
@@ -230,7 +270,8 @@ function benchmarkOverview(history) {
 }
 
 export function overview(directory, { kind, runs }) {
-    const history = reports(directory, runs);
+    const regular = runs.filter(run => run.type !== 'comparison');
+    const history = reports(directory, regular, kind === 'benchmark');
     const data = kind === 'canary' ? canaryOverview(history) : benchmarkOverview(history);
-    return { schema: 1, kind, date: runs[0]?.date, ...data };
+    return { schema: 1, kind, date: regular[0]?.date, ...data };
 }

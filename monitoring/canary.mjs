@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import { createDocumentFixture } from './benchmark-fixture.mjs';
+import { document } from './benchmark-fixture.mjs';
 import { artifact, available, build, execute, hash, history, plan, platform, read, report, runtimeList, save } from './common.mjs';
 import { cacheKey, canReuse } from './canary-cache.mjs';
 import { hasParallel, legacyParallel, sourceRoot } from './sources.mjs';
@@ -13,7 +13,7 @@ const testFiles = [...readFileSync('monitoring/Canary/Canary.csproj', 'utf8')
     .matchAll(/\$\(Tests\)(\w+\.cs)/g)].map(match => match[1]);
 // Git index entries include staged test changes and are independent of checkout line endings.
 const inputs = execute('git', ['ls-files', '--stage', '--', 'monitoring/Canary', 'monitoring/Consumer.props',
-    'monitoring/benchmark-fixture.mjs',
+    'monitoring/benchmark-fixture.mjs', 'monitoring/fixtures',
     'monitoring/canary.mjs', 'monitoring/canary-cache.mjs', 'monitoring/common.mjs',
     'src/Tests/Assets', ...testFiles.map(file => 'src/Tests/' + file)]);
 const suiteHash = createHash('sha256').update(inputs).digest('hex');
@@ -57,7 +57,7 @@ function check(row, runtime, requested) {
     for (const file of ['loaded.txt', 'smoke.json', suite + '.json']) rmSync(join(cwd, file), { force: true });
     const args = ['-NoProfile', '-File', script];
     if (requested.Parallel) {
-        createDocumentFixture(cwd);
+        copyFileSync(document.pdf, join(cwd, 'mixed-document.pdf'));
         args.push('-ParallelOnly');
     }
     execute('pwsh', args, cwd);

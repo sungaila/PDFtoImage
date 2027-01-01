@@ -21,6 +21,10 @@ on:
         description: Publish a regular run without overrides to the data branch (master only)
         type: boolean
         default: false
+      publish_comparison:
+        description: Publish the selected direct comparison in Benchmark Run (master only)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -35,3 +39,4 @@ jobs:
       pdftoimage_ref: ${{ inputs.pdftoimage_ref || '' }}
       comparison_ref: ${{ inputs.comparison_ref || '' }}
       publish: ${{ inputs.publish || false }}
+      publish_comparison: ${{ inputs.publish_comparison || false }}

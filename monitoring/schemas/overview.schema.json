@@ -93,15 +93,16 @@
         },
         "tfm": {
           "type": "string",
-          "description": "Modern .NET target framework."
+          "description": ".NET or .NET Framework target framework."
         },
         "group": {
-          "enum": [
-            "jpeg",
-            "encoding"
-          ],
-          "description": "Overview workload family, respectively 20 pages to JPEG or single-page EncodingAsync."
+          "type": "string",
+          "description": "Stable workload identifier."
         },
+        "dpi": { "type": "integer", "minimum": 1 },
+        "label": { "type": "string" },
+        "modes": { "type": "array", "items": { "type": "string" } },
+        "names": { "type": "object", "additionalProperties": { "type": "string" } },
         "release": {
           "type": "array",
           "description": "Release points built from pinned NuGet package defaults, sorted by package version.",
@@ -173,6 +174,10 @@
                 "minimum": 0,
                 "description": "Number of runs contributing sampled peak RSS values."
               },
+              "allocatedBytes": { "type": "number", "minimum": 0 },
+              "allocatedRuns": { "type": "integer", "minimum": 0 },
+              "retainedBytes": { "type": "number", "minimum": 0 },
+              "retainedRuns": { "type": "integer", "minimum": 0 },
               "limitedCoverage": {
                 "type": "boolean",
                 "description": "True if at least one contributing RSS measurement had limited sampling coverage."
