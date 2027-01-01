@@ -66,7 +66,8 @@ test('Benchmark resolves matching defaults and aggregates time and RSS independe
     const { add, read, directory, index } = archive(t, 'benchmark');
     for (let i = 1; i <= 14; i++) add(benchmark(i));
     const last = benchmark(15);
-    last.rows[0].measurements.jpeg.memory = { peakBytes: null };
+    last.rows[0].measurements.jpeg.memory = { peakBytes: null, retainedBytes: 1234 };
+    last.rows[0].measurements.jpeg.allocatedBytes = 4096;
     add(last);
     index.runs.push(index.runs[0], { id: '98-1' }, { id: '99-1' });
     writeFileSync(join(directory, 'runs', '99-1.json'), '{');
@@ -76,6 +77,8 @@ test('Benchmark resolves matching defaults and aggregates time and RSS independe
     assert.equal(set.release.length, 1);
     const metric = set.release[0].measurements.jpeg;
     assert.deepEqual([metric.ms, metric.timeRuns, metric.peakBytes, metric.memoryRuns], [8, 15, 750, 14]);
+    assert.deepEqual([metric.allocatedBytes, metric.allocatedRuns, metric.retainedBytes, metric.retainedRuns],
+        [4096, 1, 1234, 1]);
 });
 
 test('Benchmark separates fixtures, runners, dependencies, commits and independent Parallel releases', t => {

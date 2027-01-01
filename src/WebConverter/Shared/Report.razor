@@ -111,10 +111,12 @@
                 }
                 <div class="run-links">
                     <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
-                    <a data-share title="Copy the link to this run" hidden>Share</a>
+                    <span class="share-action">
+                        <a data-share title="Copy the link to this run" hidden>Share</a>
+                        <span class="share-feedback" data-share-status role="status"></span>
+                    </span>
                 </div>
             </div>
-            <span class="share-feedback" data-share-status role="status"></span>
             <input class="form-control form-control-sm share-url" data-share-url type="url" aria-label="Run URL" readonly hidden />
             <div data-errors role="alert"></div>
             <p data-context></p>

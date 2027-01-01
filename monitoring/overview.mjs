@@ -150,10 +150,14 @@ function sample(metric, values) {
         values.peaks.push(memory.peakBytes);
         if (memory.limitedCoverage) values.limitedCoverage = true;
     }
-    if (!metric.memoryError && Number.isFinite(metric.allocatedBytes))
-        (values.allocations ??= []).push(metric.allocatedBytes);
-    if (!metric.memoryError && Number.isFinite(memory?.retainedBytes))
-        (values.retained ??= []).push(memory.retainedBytes);
+    if (!metric.memoryError && Number.isFinite(metric.allocatedBytes)) {
+        values.allocations ??= [];
+        values.allocations.push(metric.allocatedBytes);
+    }
+    if (!metric.memoryError && Number.isFinite(memory?.retainedBytes)) {
+        values.retained ??= [];
+        values.retained.push(memory.retainedBytes);
+    }
 }
 
 function summary(values) {

@@ -1,25 +1,32 @@
 const symbols = { green: '✓', yellow: '!', red: '×' };
 const pointStyles = ['circle', 'rectRot', 'triangle'];
 
+function positionPin(button, tip) {
+    if (tip.hidden) return;
+    const rect = button.getBoundingClientRect();
+    const inset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    if (rect.bottom < inset || rect.top > window.innerHeight) {
+        tip.hidden = true;
+        return;
+    }
+    const left = rect.left + (rect.width - tip.offsetWidth) / 2;
+    tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
+    const cell = button.closest('th').getBoundingClientRect();
+    const above = cell.top - tip.offsetHeight;
+    tip.style.top = (above < inset + 8 ? cell.bottom : above) + 'px';
+}
+
+function setPinVisibility(button, tip, visible) {
+    tip.hidden = !visible;
+    if (visible) positionPin(button, tip);
+}
+
 export function setupPins(host, signal) {
     for (const button of host.querySelectorAll('.pin')) {
         const tip = button.nextElementSibling;
-        function hide() { tip.hidden = true; }
-        function position() {
-            if (tip.hidden) return;
-            const rect = button.getBoundingClientRect();
-            const inset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-            if (rect.bottom < inset || rect.top > window.innerHeight) return hide();
-            const left = rect.left + (rect.width - tip.offsetWidth) / 2;
-            tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
-            const cell = button.closest('th').getBoundingClientRect();
-            const above = cell.top - tip.offsetHeight;
-            tip.style.top = (above < inset + 8 ? cell.bottom : above) + 'px';
-        }
-        function show() {
-            tip.hidden = false;
-            position();
-        }
+        const show = setPinVisibility.bind(null, button, tip, true);
+        const hide = setPinVisibility.bind(null, button, tip, false);
+        const position = positionPin.bind(null, button, tip);
         button.onfocus = show;
         button.onclick = show;
         button.onblur = hide;
@@ -121,8 +128,11 @@ function tooltip(points, modes, names, source, metricKey, countKey, unit) {
             const i = single ? item.dataIndex : item.datasetIndex;
             const metric = build(item).measurements[modes[i]];
             const count = metric[countKey];
-            const label = names[i] + '  ' + item.formattedValue + ' ' + unit +
-                (count == null ? '' : ' · ' + count + (count === 1 ? ' run' : ' runs'));
+            let label = names[i] + '  ' + item.formattedValue + ' ' + unit;
+            if (count != null) {
+                const suffix = count === 1 ? ' run' : ' runs';
+                label += ' · ' + count + suffix;
+            }
             return metricKey === 'peakBytes' && metric.limitedCoverage ? [label, 'Few memory samples'] : label;
         },
         afterBody(items) {
@@ -163,7 +173,8 @@ function metricPlot(points, source, modes, names, chart, colors) {
     const [key, count, unit] = chartMetrics[chart];
     const value = (point, mode) => {
         const measurement = point.measurements[mode]?.[key];
-        return measurement == null ? null : unit === 'MiB' ? measurement / 1048576 : measurement;
+        if (measurement == null) return null;
+        return unit === 'MiB' ? measurement / 1048576 : measurement;
     };
     const single = points.length === 1;
     const datasets = single ? [{
