@@ -11,6 +11,9 @@ namespace PDFtoImage.Parallel.Internals
     {
         private const int BufferSize = 81920;
 
+        // Do not retain exceptionally large documents in the shared pool.
+        private const int MaximumPooledLength = 16 * 1024 * 1024;
+
         internal static FileStream? TryOpenSourceFile(FileStream source)
         {
             if (!source.CanRead || !source.CanSeek)
@@ -48,70 +51,80 @@ namespace PDFtoImage.Parallel.Internals
             return read;
         }
 
-        internal static async Task<byte[]> ReadAsync(Stream stream, int maximumLength, CancellationToken cancellationToken, long? configuredLimit = null)
+        internal static async Task<PdfRequest> ReadAsync(Stream stream, int maximumLength, CancellationToken cancellationToken,
+            string? password = null, ConversionLimits limits = default)
         {
             ArgumentNullException.ThrowIfNull(stream);
             ArgumentOutOfRangeException.ThrowIfNegative(maximumLength);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var effectiveLimit = (int)Math.Min(maximumLength, configuredLimit ?? long.MaxValue);
+            var limit = (int)Math.Min(maximumLength, limits.MaxPdfBytes ?? long.MaxValue);
 
             // PDFium reads FileStreams by absolute offsets, independently of their current position.
             if (stream is FileStream && stream.CanSeek)
                 stream.Position = 0;
 
-            if (stream.CanSeek && stream.CanRead)
-            {
-                var remaining = stream.Length - stream.Position;
+            var remaining = stream.CanSeek && stream.CanRead ? stream.Length - stream.Position : -1;
+            if (remaining > limit)
+                throw CreateTooLargeException(limit, limits.MaxPdfBytes);
 
-                if (remaining >= 0)
-                {
-                    if (remaining > effectiveLimit)
-                        throw CreateTooLargeException(effectiveLimit, configuredLimit);
+            var knownLength = remaining >= 0;
+            if (knownLength)
+                limit = (int)remaining;
 
-                    var bytes = new byte[(int)remaining];
-
-                    for (var offset = 0; offset < bytes.Length;)
-                    {
-                        var read = await ReadChunkAsync(stream, bytes.AsMemory(offset), cancellationToken).ConfigureAwait(false);
-
-                        if (read == 0)
-                            throw new EndOfStreamException();
-
-                        offset += read;
-                    }
-
-                    return bytes;
-                }
-            }
-
-            using var output = new MemoryStream();
-            var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
-
+            // Keep one private snapshot through the last worker write. Unknown-length
+            // inputs can grow without a final MemoryStream.ToArray copy.
+            var buffer = Rent(knownLength ? limit : Math.Min(BufferSize, limit));
+            var length = 0;
             try
             {
-                while (output.Length < effectiveLimit)
+                while (length < limit)
                 {
-                    var count = (int)Math.Min(buffer.Length, effectiveLimit - output.Length);
-                    var read = await ReadChunkAsync(stream, buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+                    if (length == buffer.Length)
+                    {
+                        var larger = Rent((int)Math.Min(2L * length, limit));
+                        buffer.AsSpan().CopyTo(larger);
+                        Return(buffer);
+                        buffer = larger;
+                    }
 
+                    var count = Math.Min(buffer.Length, limit) - length;
+                    if (!knownLength)
+                        count = Math.Min(count, BufferSize);
+
+                    var read = await ReadChunkAsync(stream, buffer.AsMemory(length, count), cancellationToken).ConfigureAwait(false);
                     if (read == 0)
-                        return output.ToArray();
+                    {
+                        if (knownLength)
+                            throw new EndOfStreamException();
 
-                    output.Write(buffer, 0, read);
+                        break;
+                    }
+
+                    length += read;
                 }
 
-                // The payload may be exactly at the limit. Probe one more byte so an
-                // oversized unknown-length stream is rejected instead of silently truncated.
-                if (await ReadChunkAsync(stream, buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
-                    throw CreateTooLargeException(effectiveLimit, configuredLimit);
+                // At the limit one additional byte distinguishes EOF from truncation.
+                if (!knownLength && length == limit && await ReadChunkAsync(stream, new byte[1], cancellationToken).ConfigureAwait(false) != 0)
+                    throw CreateTooLargeException(limit, limits.MaxPdfBytes);
 
-                return output.ToArray();
+                return new PdfRequest(buffer, length, password, limits);
             }
-            finally
+            catch
             {
-                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                Return(buffer);
+                throw;
             }
+        }
+
+        private static byte[] Rent(int length) => length <= MaximumPooledLength
+            ? ArrayPool<byte>.Shared.Rent(length)
+            : GC.AllocateUninitializedArray<byte>(length);
+
+        internal static void Return(byte[] buffer)
+        {
+            if (buffer.Length <= MaximumPooledLength)
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
 
         internal static async Task<(string Path, FileStream Lifetime)> WriteTempFileAsync(Stream stream, string tempDirectory,

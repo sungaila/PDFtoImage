@@ -408,12 +408,17 @@ namespace PDFtoImage.Parallel
                     // A paused async iterator must not count as an active public request.
                     // The enumeration-level token still cancels queued/pending worker work
                     // when the processor is disposed.
-                    using (var request = BeginRequest(enumerationCancellation.Token))
+                    BeginActiveRequest();
+                    try
                     {
                         if (!await iterator.MoveNextAsync().ConfigureAwait(false))
                             yield break;
 
                         image = iterator.Current;
+                    }
+                    finally
+                    {
+                        EndRequest();
                     }
 
                     yield return image;
@@ -496,12 +501,8 @@ namespace PDFtoImage.Parallel
                     return result;
                 }
 
-                var bytes = await PdfInputReader.ReadAsync(pdfStream, WorkerProtocol.GetMaximumPdfLength(password), cancellationToken,
-                    _limits.MaxPdfBytes).ConfigureAwait(false);
-
-                result = new PdfRequest(bytes, password, _limits);
-
-                return result;
+                return await PdfInputReader.ReadAsync(pdfStream, WorkerProtocol.GetMaximumPdfLength(password),
+                    cancellationToken, password, _limits).ConfigureAwait(false);
             }
             catch (Exception failure)
             {
@@ -562,15 +563,15 @@ namespace PDFtoImage.Parallel
             try
             {
                 var pageCount = await _pool.GetPageCountAsync(request, cancellationToken, priority).ConfigureAwait(false);
-                var pageNumbers = pages.Resolve(pageCount);
+                var (pageNumbers, count) = pages.Resolve(pageCount);
 
-                if (pageNumbers.Length == 0)
+                if (count == 0)
                     yield break;
 
                 var lookAhead = Math.Min((long)_pool.EffectiveCapacity * 2, _maxParallelismPerDocument ?? int.MaxValue);
 
                 await foreach (var bitmap in OrderedScheduler.RunAsync(
-                    pageNumbers, (int)Math.Min(pageNumbers.Length, lookAhead),
+                    pageNumbers, (int)Math.Min(count, lookAhead),
                     (page, token) => _pool.RenderPageAsync(request, page, options, token, priority), cancellationToken).ConfigureAwait(false))
                 {
                     try
@@ -602,13 +603,18 @@ namespace PDFtoImage.Parallel
             }
         }
 
-        private RequestCancellation BeginRequest(CancellationToken cancellationToken)
+        private void BeginActiveRequest()
         {
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 _activeRequests++;
             }
+        }
+
+        private RequestCancellation BeginRequest(CancellationToken cancellationToken)
+        {
+            BeginActiveRequest();
 
             try
             {
@@ -681,23 +687,17 @@ namespace PDFtoImage.Parallel
             internal int MaximumCount => _pages?.Length ?? int.MaxValue;
 
             [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2208")]
-            internal int[] Resolve(int pageCount)
+            internal (IEnumerable<int> Pages, int Count) Resolve(int pageCount)
             {
                 if (_pages != null)
                 {
                     return _pages.Any(page => page < 0 || page >= pageCount)
                         ? throw new ArgumentOutOfRangeException("pages", $"The page numbers must be between 0 and {pageCount - 1}. The PDF has {pageCount} pages in total.")
-                        : _pages;
+                        : (_pages, _pages.Length);
                 }
 
-                if (_range.HasValue)
-                {
-                    var (offset, length) = _range.Value.GetOffsetAndLength(pageCount);
-
-                    return [.. Enumerable.Range(offset, length)];
-                }
-
-                return [.. Enumerable.Range(0, pageCount)];
+                var (offset, length) = (_range ?? Range.All).GetOffsetAndLength(pageCount);
+                return (Enumerable.Range(offset, length), length);
             }
         }
     }

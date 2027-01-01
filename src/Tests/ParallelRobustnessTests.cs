@@ -253,9 +253,7 @@ namespace PDFtoImage.Tests
                 Assert.AreEqual(155, image.Height);
             }
 
-            var loads = processor.WorkerDocumentLoadCounts.Sum();
-            context.WriteLine($"Document loads: {loads}");
-            Assert.IsTrue(loads >= 2 && loads <= (alternating ? 6 : 2));
+            Assert.AreEqual(2, processor.WorkerDocumentLoadCounts.Sum(), "Each open document should be loaded once.");
         }
 
         [TestMethod]
@@ -391,6 +389,15 @@ namespace PDFtoImage.Tests
                 Assert.IsTrue(stream.CanRead);
             }
             Assert.IsFalse(stream.CanRead);
+
+            using var formDocument = new WorkerDocument(OpenPdf(OtherPdf), null);
+            foreach (var drawForms in new[] { false, true, false })
+            {
+                var options = new RenderOptions(Dpi: 40, WithFormFill: drawForms);
+                using var actual = await RenderAsync(formDocument, 0, options);
+                using var expected = global::PDFtoImage.Conversion.ToImage(OtherPdf, options: options);
+                AssertBitmapsEqual(expected, actual);
+            }
         }
 
         [TestMethod]
@@ -632,10 +639,10 @@ namespace PDFtoImage.Tests
         [TestMethod]
         public async Task ChunkedBitmapTransferPreservesEveryPixelByte()
         {
-            using var original = new SKBitmap(320, 240, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var original = new SKBitmap(1025, 517, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var pipe = new MemoryStream();
 
-            original.Erase(new SKColor(40, 80, 120, 160));
+            new Random(42).NextBytes(original.GetPixelSpan());
             WorkerProtocol.WriteBitmapResponse(pipe, original.GetPixels(), original.Width, original.Height, original.RowBytes);
             pipe.Position = 0;
 

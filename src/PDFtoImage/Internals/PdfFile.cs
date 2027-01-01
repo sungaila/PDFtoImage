@@ -22,6 +22,7 @@ namespace PDFtoImage.Internals
         // StreamManager registration alive until the document has been closed. Availability-backed
         // PDFium parsing may continue to use the file-access callbacks while the document is alive.
         private IntPtr _avail;
+        private bool? _mayBeLinearized;
         private IntPtr _fileAccessState;
 
         public PdfFile(Stream stream, string? password, bool disposeStream)
@@ -75,13 +76,6 @@ namespace PDFtoImage.Internals
 
                 if (_document == IntPtr.Zero)
                     throw PdfException.CreateException(error) ?? new PdfUnknownException();
-
-                // Let the same availability context process form-related data before initializing
-                // the form-fill environment. PDF_FORM_NOTEXIST is a normal result, and there is no
-                // download cycle to drive because the complete stream is already available.
-                _ = NativeMethods.Avail_IsFormAvail(_avail);
-
-                (_form, _formFillInfoPtr) = CreateFormEnvironment(_document);
             }
             catch
             {
@@ -134,19 +128,20 @@ namespace PDFtoImage.Internals
             }
         }
 
-        public void RenderPDFPageToBitmap(int pageNumber, IntPtr bitmapHandle, int boundsOriginX, int boundsOriginY, int boundsWidth, int boundsHeight, int rotate, NativeMethods.FPDFRenderFlags flags, bool renderFormFill)
+        // The size lookup has already resolved this page. Keep it open for
+        // the entire render, including all tiles and form drawing operations.
+        internal PageData OpenPage(int pageNumber, bool renderFormFill)
         {
             ThrowIfDisposed();
 
-            using var pageData = new PageData(this, pageNumber);
-
-            NativeMethods.RenderPageBitmap(bitmapHandle, pageData.Page, boundsOriginX, boundsOriginY, boundsWidth, boundsHeight, rotate, flags);
-
-            if (renderFormFill)
+            if (renderFormFill && _form == IntPtr.Zero)
             {
+                _ = NativeMethods.Avail_IsFormAvail(_avail);
+                (_form, _formFillInfoPtr) = CreateFormEnvironment(_document);
                 NativeMethods.RemoveFormFieldHighlight(_form);
-                NativeMethods.FFLDraw(_form, bitmapHandle, pageData.Page, boundsOriginX, boundsOriginY, boundsWidth, boundsHeight, rotate, flags);
             }
+
+            return new PageData(this, pageNumber, renderFormFill ? _form : IntPtr.Zero);
         }
 
         public int GetPageCount()
@@ -160,7 +155,11 @@ namespace PDFtoImage.Internals
         {
             ThrowIfDisposed();
 
-            ResolvePage(pageNumber);
+            // Linearized PDFs can require the hint tables even with a complete
+            // stream. Other PDFs need no traversal of page resources for a size query.
+            if (_mayBeLinearized ??= NativeMethods.Avail_MayBeLinearized(_avail))
+                _ = NativeMethods.Avail_IsPageAvail(_avail, pageNumber);
+
             if (NativeMethods.GetPageSizeByIndex(_document, pageNumber, out double width, out double height))
                 return new SizeF((float)width, (float)height);
 
@@ -169,24 +168,11 @@ namespace PDFtoImage.Internals
 
         private IntPtr LoadPage(int pageNumber)
         {
-            ResolvePage(pageNumber);
-
             var page = NativeMethods.LoadPage(_document, pageNumber, out var error);
             if (page != IntPtr.Zero)
                 return page;
 
             throw PdfException.CreateException(error) ?? new PdfUnknownException();
-        }
-
-        // Run the page-availability pass before the regular page APIs. For problematic linearized
-        // PDFs this lets PDFium process availability metadata that can make pages reachable even when
-        // the normal /Pages walk cannot resolve them. Because the full stream is already present,
-        // download hints cannot change availability; the following page API remains the conclusive
-        // test of whether the requested page can actually be used.
-        private void ResolvePage(int pageNumber)
-        {
-            if (pageNumber >= 0)
-                _ = NativeMethods.Avail_IsPageAvail(_avail, pageNumber);
         }
 
         public void Dispose()
@@ -251,29 +237,20 @@ namespace PDFtoImage.Internals
 #endif
         }
 
-        private sealed class PageData : IDisposable
+        internal sealed class PageData : IDisposable
         {
             private readonly IntPtr _form;
-            private bool _disposed;
+            private IntPtr _page;
 
-            public IntPtr Page { get; private set; }
-
-            public double Width { get; private set; }
-
-            public double Height { get; private set; }
-
-            public PageData(PdfFile file, int pageNumber)
+            internal PageData(PdfFile file, int pageNumber, IntPtr form)
             {
-                var page = file.LoadPage(pageNumber);
-                _form = file._form;
+                _page = file.LoadPage(pageNumber);
+                _form = form;
 
                 try
                 {
-                    Page = page;
-                    NativeMethods.OnAfterLoadPage(Page, _form);
-
-                    Width = NativeMethods.GetPageWidth(Page);
-                    Height = NativeMethods.GetPageHeight(Page);
+                    if (_form != IntPtr.Zero)
+                        NativeMethods.OnAfterLoadPage(_page, _form);
                 }
                 catch
                 {
@@ -282,22 +259,26 @@ namespace PDFtoImage.Internals
                 }
             }
 
+            internal void Render(IntPtr bitmap, (int X, int Y, int Width, int Height) bounds, PdfRotation rotate, NativeMethods.FPDFRenderFlags flags)
+            {
+                NativeMethods.RenderPageBitmap(bitmap, _page, bounds.X, bounds.Y, bounds.Width, bounds.Height, (int)rotate, flags);
+
+                if (_form != IntPtr.Zero)
+                    NativeMethods.FFLDraw(_form, bitmap, _page, bounds.X, bounds.Y, bounds.Width, bounds.Height, (int)rotate, flags);
+            }
+
             public void Dispose()
             {
-                if (_disposed)
-                    return;
-
-                var page = Page;
-
-                Page = IntPtr.Zero;
-                _disposed = true;
+                var page = _page;
+                _page = IntPtr.Zero;
 
                 if (page == IntPtr.Zero)
                     return;
 
                 try
                 {
-                    NativeMethods.Form_OnBeforeClosePage(page, _form);
+                    if (_form != IntPtr.Zero)
+                        NativeMethods.Form_OnBeforeClosePage(page, _form);
                 }
                 finally
                 {

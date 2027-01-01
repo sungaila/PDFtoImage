@@ -14,6 +14,7 @@ namespace PDFtoImage.Tests
     public sealed class RenderingSafetyTests : TestBase
     {
         private static readonly byte[] Pdf = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "..", "Assets", "SocialPreview.pdf"));
+        private static readonly int[] ExpectedPageSelection = [2, 0, 2, 1];
 
         [TestMethod]
         [DataRow(0)]
@@ -155,6 +156,74 @@ namespace PDFtoImage.Tests
             AssertPremultipliedPixels(image);
             Assert.AreEqual(background, image.GetPixel(0, 0));
             Assert.AreEqual(background, image.GetPixel(image.Width - 1, image.Height - 1));
+        }
+
+        [TestMethod]
+        [DataRow(4004, 33)]
+        [DataRow(33, 4004)]
+        [DataRow(4103, 33)]
+        [DataRow(33, 4103)]
+        public unsafe void TiledRenderingMatchesPaddedDestinationAndPreservesPadding(int width, int height)
+        {
+            var options = new RenderOptions(Width: width, Height: height, UseTiling: true, BackgroundColor: new SKColor(0x7F204080));
+            using var expected = Conversion.ToImage(Pdf, options: options);
+            using var document = PdfDocument.Load(new MemoryStream(Pdf), null, disposeStream: true);
+            var stride = expected.RowBytes + 16;
+            var bytes = new byte[stride * height];
+            bytes.AsSpan().Fill(0xA5);
+
+            fixed (byte* pixels = bytes)
+                document.Render(0, options, (IntPtr)pixels, stride, TestContext!.CancellationToken);
+
+            var expectedPixels = expected.GetPixelSpan();
+            for (var y = 0; y < height; y++)
+            {
+                Assert.IsTrue(bytes.AsSpan(y * stride, expected.RowBytes).SequenceEqual(expectedPixels.Slice(y * expected.RowBytes, expected.RowBytes)));
+                for (var i = expected.RowBytes; i < stride; i++)
+                    Assert.AreEqual((byte)0xA5, bytes[y * stride + i]);
+            }
+        }
+
+        [TestMethod]
+        public unsafe void PremultiplicationMatchesScalarRoundingAndPreservesRowPadding()
+        {
+            // Cover every component/alpha pair, plus a partial vector and padding.
+            const int width = 259;
+            const int stride = width * 4 + 8;
+            var bytes = new byte[256 * stride];
+            for (var a = 0; a < 256; a++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var offset = a * stride + x * 4;
+                    bytes[offset] = (byte)x;
+                    bytes[offset + 1] = (byte)(255 - x);
+                    bytes[offset + 2] = (byte)(x ^ 0x55);
+                    bytes[offset + 3] = (byte)a;
+                }
+                bytes[a * stride + width * 4] = 0xA5;
+            }
+
+            var expected = (byte[])bytes.Clone();
+            for (var a = 0; a < 256; a++)
+                for (var i = 0; i < width * 4; i++)
+                    if (i % 4 != 3)
+                        expected[a * stride + i] = (byte)((expected[a * stride + i] * a + 127) / 255);
+
+            fixed (byte* pixels = bytes)
+                PdfDocument.PremultiplyPixels((IntPtr)pixels, width, 256, stride, TestContext!.CancellationToken);
+
+            Assert.AreSequenceEqual(expected, bytes);
+        }
+
+        [TestMethod]
+        public void PageSelectionSnapshotRemainsIndependentOfList()
+        {
+            var pages = new List<int>(ExpectedPageSelection);
+            var snapshot = Conversion.SnapshotPages(pages, TestContext!.CancellationToken);
+            pages[0] = 9;
+            pages.Clear();
+            Assert.AreSequenceEqual(ExpectedPageSelection, snapshot);
         }
 
         [TestMethod]

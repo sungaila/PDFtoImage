@@ -81,7 +81,7 @@ namespace PDFtoImage.Tests
         {
             using var file = new PdfFile(new MemoryStream(ReadPdf()), null, disposeStream: true);
             Assert.ThrowsExactly<PdfUnknownException>(() =>
-                file.RenderPDFPageToBitmap(int.MaxValue, IntPtr.Zero, 0, 0, 1, 1, 0, default, renderFormFill: false));
+                file.OpenPage(int.MaxValue, renderFormFill: false).Dispose());
         }
 
         [TestMethod]

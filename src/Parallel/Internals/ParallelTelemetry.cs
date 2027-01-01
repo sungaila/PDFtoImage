@@ -58,6 +58,9 @@ namespace PDFtoImage.Parallel.Internals
 
         internal static Activity? StartActivity(string operation, ProcessorTransferMode mode)
         {
+            if (!Activities.HasListeners())
+                return null;
+
             // Diagnostic listeners run application code. A failing listener must not affect a worker lease.
             try
             {

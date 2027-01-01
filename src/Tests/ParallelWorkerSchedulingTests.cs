@@ -291,7 +291,7 @@ namespace PDFtoImage.Tests
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var worker = new FakeWorker(async (input, token) =>
             {
-                var id = input.Bytes![0];
+                var id = input.Bytes.Span[0];
                 order.Enqueue(id);
                 if (id == 0)
                 {
@@ -354,6 +354,28 @@ namespace PDFtoImage.Tests
             writer.Write((byte)WorkerResponse.Success);
             writer.Write(3);
         });
+
+        [TestMethod]
+        public async Task AlternatingOpenDocumentsPreferTheirLoadedWorker()
+        {
+            // Each connection can service exactly one load and one unload.
+            static WorkerConnection CreateWorker() => new SlowReadWorker(new BlockedResponse(
+                [.. LoadResponse(), .. BitConverter.GetBytes(1), (byte)WorkerResponse.Success]));
+
+            await using var pool = new TestPool(new ProcessorOptions { WorkerCount = 2 }, new Clock(),
+                (_, _) => Task.FromResult(CreateWorker()));
+            using var first = Request(1);
+            using var second = Request(2);
+            await pool.WarmupAsync(Token);
+
+            foreach (var request in new[] { first, second, first, second })
+                Assert.AreEqual(3, await pool.GetPageCountAsync(request, Token).WaitAsync(TimeSpan.FromSeconds(5), Token));
+
+            Assert.AreSequenceEqual([1, 1], pool.WorkerDocumentLoadCounts);
+            await pool.ReleaseDocumentAsync(first);
+            await pool.ReleaseDocumentAsync(second);
+            Assert.IsTrue(pool.WorkerDocumentIds.All(id => id == null));
+        }
 
         [TestMethod]
         public async Task BlockedUnloadDoesNotDelayAnotherDocumentOnADifferentWorker()
@@ -752,7 +774,7 @@ namespace PDFtoImage.Tests
                 FakeWorker? worker = null;
                 worker = new FakeWorker(async (request, token) =>
                 {
-                    if (request.Bytes![0] == 1)
+                    if (request.Bytes.Span[0] == 1)
                     {
                         entered.TrySetResult(worker!);
                         await release.Task.WaitAsync(token);

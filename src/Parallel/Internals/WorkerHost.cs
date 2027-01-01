@@ -162,6 +162,8 @@ namespace PDFtoImage.Parallel.Internals
                         }
                         catch (Exception exception) when (!responseStarted)
                         {
+                            if (command is WorkerCommand.RenderPage or WorkerCommand.EncodePage)
+                                document?.DiscardPixelBuffer();
                             WorkerProtocol.WriteMessage(stream, WorkerProtocol.CreateErrorResponse(exception, Classify(command, exception, hasPassword)));
                         }
                     }

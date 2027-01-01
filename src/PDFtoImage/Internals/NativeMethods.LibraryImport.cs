@@ -1,6 +1,5 @@
 ﻿#if NET6_0_OR_GREATER
 using System;
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if BROWSER
@@ -92,10 +91,8 @@ namespace PDFtoImage.Internals
         private static void FX_AddSegment(IntPtr param, nuint offset, nuint size) { }
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-        private static int FPDF_GetBlock(IntPtr param, PdfiumULong position, IntPtr buffer, PdfiumULong size)
+        private static unsafe int FPDF_GetBlock(IntPtr param, PdfiumULong position, IntPtr buffer, PdfiumULong size)
         {
-            byte[]? rentedBuffer = null;
-
             try
             {
                 var streamId = checked((int)param.ToInt64());
@@ -124,20 +121,16 @@ namespace PDFtoImage.Internals
 
                 stream.Position = positionConverted;
 
-                // avoid retaining full PDF arrays in the pool for large native read requests
-                rentedBuffer = ArrayPool<byte>.Shared.Rent(Math.Min(sizeConverted, RentedBufferSize));
-
-                var totalRead = 0;
-
-                while (totalRead < sizeConverted)
+                // Read directly into PDFium's buffer. Bound each read for streams
+                // whose Span overload uses a rented byte array internally.
+                var destination = new Span<byte>((void*)buffer, sizeConverted);
+                while (!destination.IsEmpty)
                 {
-                    var read = stream.Read(rentedBuffer, 0, Math.Min(rentedBuffer.Length, sizeConverted - totalRead));
-
+                    var read = stream.Read(destination.Slice(0, Math.Min(destination.Length, RentedBufferSize)));
                     if (read <= 0)
                         return 0;
 
-                    Marshal.Copy(rentedBuffer, 0, IntPtr.Add(buffer, totalRead), read);
-                    totalRead += read;
+                    destination = destination.Slice(read);
                 }
 
                 return 1;
@@ -145,17 +138,6 @@ namespace PDFtoImage.Internals
             catch
             {
                 return 0;
-            }
-            finally
-            {
-                if (rentedBuffer != null)
-                {
-                    try
-                    {
-                        ArrayPool<byte>.Shared.Return(rentedBuffer, clearArray: false);
-                    }
-                    catch { }
-                }
             }
         }
 
@@ -192,14 +174,6 @@ namespace PDFtoImage.Internals
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
             public static partial void FORM_OnAfterLoadPage(IntPtr page, IntPtr _form);
-
-            [LibraryImport(LibraryName)]
-            [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-            public static partial double FPDF_GetPageWidth(IntPtr page);
-
-            [LibraryImport(LibraryName)]
-            [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-            public static partial double FPDF_GetPageHeight(IntPtr page);
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -252,6 +226,10 @@ namespace PDFtoImage.Internals
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
             public static partial int FPDFAvail_IsDocAvail(IntPtr avail, IntPtr hints);
+
+            [LibraryImport(LibraryName)]
+            [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+            public static partial int FPDFAvail_IsLinearized(IntPtr avail);
 
             [LibraryImport(LibraryName)]
             [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

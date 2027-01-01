@@ -1,6 +1,7 @@
 using Microsoft.Win32.SafeHandles;
 using SkiaSharp;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -182,7 +183,7 @@ namespace PDFtoImage.Parallel.Internals
                     request.Limits.Write(writer);
                     writer.Write(path);
                 })
-                : WorkerProtocol.CreateLoadDocumentHeader(request.Password, bytes!.Length, request.Id, request.Limits);
+                : WorkerProtocol.CreateLoadDocumentHeader(request.Password, bytes.Length, request.Id, request.Limits);
 
             _pageCount = await ExchangeAsync(header, async token =>
             {
@@ -322,6 +323,7 @@ namespace PDFtoImage.Parallel.Internals
             cancellationToken.ThrowIfCancellationRequested();
 
             TemporaryImageFile? file = null;
+            byte[]? rentedBuffer = null;
 
             try
             {
@@ -330,8 +332,9 @@ namespace PDFtoImage.Parallel.Internals
 
                 var request = ImageRequest(WorkerCommand.EncodePage, page, options, file?.Path, format, quality);
 
-                var (bytes, length, pixels) = await ExchangeAsync(request,
+                var (bytes, length, pixels, buffer) = await ExchangeAsync(request,
                     token => WorkerProtocol.ReadEncodedImageAsync(_stream, file == null, token), cancellationToken).ConfigureAwait(false);
+                rentedBuffer = buffer;
 
                 if (file != null)
                 {
@@ -353,7 +356,8 @@ namespace PDFtoImage.Parallel.Internals
                     }
                 }
 
-                var result = new EncodedPage(bytes, file, length, pixels);
+                var result = new EncodedPage(bytes, file, length, pixels, rentedBuffer);
+                rentedBuffer = null;
 
                 file = null; // The caller owns the verified result and its file.
                 return result;
@@ -370,6 +374,11 @@ namespace PDFtoImage.Parallel.Internals
                 }
                 ThrowIfFailed(error, cleanup);
                 throw;
+            }
+            finally
+            {
+                if (rentedBuffer != null)
+                    ArrayPool<byte>.Shared.Return(rentedBuffer, clearArray: true);
             }
         }
 

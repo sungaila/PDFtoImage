@@ -18,6 +18,8 @@ namespace PDFtoImage.Parallel.Internals
 
         private readonly FileStream? _lifetime;
 
+        private byte[]? _inputBuffer;
+
         private readonly Action<PdfRequest>? _onDispose;
 
         private readonly bool _deleteOnClose;
@@ -37,6 +39,14 @@ namespace PDFtoImage.Parallel.Internals
             Limits = limits;
         }
 
+        internal PdfRequest(byte[] buffer, int length, string? password, ConversionLimits limits)
+        {
+            _inputBuffer = buffer;
+            Bytes = buffer.AsMemory(0, length);
+            Password = password;
+            Limits = limits;
+        }
+
         internal PdfRequest(string filePath, FileStream lifetime, string? password, Action<PdfRequest>? onDispose = null, bool deleteOnClose = false, bool deleteFile = true, ConversionLimits limits = default)
         {
             FilePath = filePath;
@@ -52,7 +62,7 @@ namespace PDFtoImage.Parallel.Internals
 
         internal Guid Id => Document.Id;
 
-        internal byte[]? Bytes { get; }
+        internal ReadOnlyMemory<byte> Bytes { get; private set; }
 
         internal string? FilePath { get; }
 
@@ -70,6 +80,13 @@ namespace PDFtoImage.Parallel.Internals
         {
             lock (_gate)
             {
+                if (_inputBuffer != null)
+                {
+                    Bytes = default;
+                    PdfInputReader.Return(_inputBuffer);
+                    _inputBuffer = null;
+                }
+
                 if (FilePath == null || _disposed)
                     return;
 
