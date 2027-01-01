@@ -310,7 +310,9 @@ namespace PDFtoImage.Internals
 
             var tilePixelWidth = (int)tileWidth;
             var tilePixelHeight = (int)tileHeight;
-            var aligned = rowBytes == bitmapWidth * 4 && tileWidth == tilePixelWidth && tileHeight == tilePixelHeight &&
+            // Positive dimensions are truncated by the casts above. Any fractional
+            // remainder requires the scaling path, even if it is less than one pixel.
+            var aligned = rowBytes == bitmapWidth * 4 && tileWidth <= tilePixelWidth && tileHeight <= tilePixelHeight &&
                 tilePixelWidth * columns == bitmapWidth && tilePixelHeight * rows == bitmapHeight;
 
             // Fractional tiles need the original scaling and pixel rounding. For

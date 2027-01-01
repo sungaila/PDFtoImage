@@ -14,6 +14,7 @@ namespace PDFtoImage.Tests
     public sealed class RenderingSafetyTests : TestBase
     {
         private static readonly byte[] Pdf = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "..", "Assets", "SocialPreview.pdf"));
+        private static readonly int[] ExpectedPageSelection = [2, 0, 2, 1];
 
         [TestMethod]
         [DataRow(0)]
@@ -161,6 +162,7 @@ namespace PDFtoImage.Tests
         [DataRow(4004, 33)]
         [DataRow(33, 4004)]
         [DataRow(4103, 33)]
+        [DataRow(33, 4103)]
         public unsafe void TiledRenderingMatchesPaddedDestinationAndPreservesPadding(int width, int height)
         {
             var options = new RenderOptions(Width: width, Height: height, UseTiling: true, BackgroundColor: new SKColor(0x7F204080));
@@ -217,11 +219,11 @@ namespace PDFtoImage.Tests
         [TestMethod]
         public void PageSelectionSnapshotRemainsIndependentOfList()
         {
-            var pages = new List<int> { 2, 0, 2, 1 };
+            var pages = new List<int>(ExpectedPageSelection);
             var snapshot = Conversion.SnapshotPages(pages, TestContext!.CancellationToken);
             pages[0] = 9;
             pages.Clear();
-            Assert.AreSequenceEqual(new[] { 2, 0, 2, 1 }, snapshot);
+            Assert.AreSequenceEqual(ExpectedPageSelection, snapshot);
         }
 
         [TestMethod]
