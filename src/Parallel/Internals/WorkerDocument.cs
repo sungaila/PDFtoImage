@@ -1,4 +1,4 @@
-using PDFtoImage.Internals;
+using NativePdfDocument = PDFtoImage.Internals.PdfDocument;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -13,7 +13,7 @@ namespace PDFtoImage.Parallel.Internals
     [SupportedOSPlatform("macos")]
     internal sealed class WorkerDocument : IDisposable
     {
-        private readonly PdfDocument _document;
+        private readonly NativePdfDocument _document;
         // The worker handles one command at a time. Retain at most one buffer
         // per loaded document, and never cache exceptionally large images.
         internal const int MaximumRetainedPixelBytes = 64 * 1024 * 1024;
@@ -23,7 +23,7 @@ namespace PDFtoImage.Parallel.Internals
         internal WorkerDocument(Stream stream, string? password, ConversionLimits limits = default)
         {
             Limits = limits;
-            _document = PdfDocument.Load(stream, password, disposeStream: true, limits.CheckPageCount);
+            _document = NativePdfDocument.Load(stream, password, disposeStream: true, limits.CheckPageCount);
         }
 
         internal int PageCount => _document.PageSizes.Count;

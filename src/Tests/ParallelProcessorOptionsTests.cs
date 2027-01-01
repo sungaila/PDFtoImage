@@ -351,7 +351,7 @@ namespace PDFtoImage.Tests
         [TestMethod]
         public void PdfDocumentCanRenderDirectlyIntoCallerPixels()
         {
-            using var document = PdfDocument.Load(OpenPdf(), null, disposeStream: true);
+            using var document = Internals.PdfDocument.Load(OpenPdf(), null, disposeStream: true);
             foreach (var options in new[]
             {
                 new RenderOptions(Dpi: 40, Rotation: PdfRotation.Rotate90, Grayscale: true),

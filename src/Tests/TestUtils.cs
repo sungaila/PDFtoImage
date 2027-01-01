@@ -1,13 +1,47 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SkiaSharp;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace PDFtoImage.Tests
 {
     public static class TestUtils
     {
+        internal static async Task RunInChildAsync(string testName, string childVariable)
+        {
+            var assembly = typeof(TestUtils).Assembly.Location;
+#if NETFRAMEWORK
+            var executable = assembly;
+            var prefix = "";
+#else
+            var executable = Environment.ProcessPath!;
+            var prefix = Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+                ? $"\"{assembly}\" " : "";
+#endif
+            var start = new ProcessStartInfo(executable)
+            {
+                Arguments = $"{prefix}--filter FullyQualifiedName={testName} --output Minimal --progress off",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            start.EnvironmentVariables[childVariable] = "1";
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(20000))
+            {
+                process.Kill();
+                Assert.Fail($"Child test timed out: {testName}.");
+            }
+
+            Assert.AreEqual(0, process.ExitCode, await output.ConfigureAwait(false) + await error.ConfigureAwait(false));
+        }
+
         public static void CompareStreams(string expectedFilePath, Stream outputStream)
         {
             using var expectedStream = GetExpectedStream(expectedFilePath);

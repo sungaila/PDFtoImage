@@ -2,6 +2,7 @@
 using SkiaSharp;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Drawing;
 using System.IO;
 #if NET6_0_OR_GREATER
@@ -37,6 +38,15 @@ namespace PDFtoImage.Internals
         /// Size of each page in the PDF document. Each page is measured on first access and then cached.
         /// </summary>
         public IReadOnlyList<SizeF> PageSizes { get; private set; }
+
+        internal ReadOnlyCollection<SizeF> GetPageSizesSnapshot(bool cache)
+        {
+            var sizes = new SizeF[PageSizes.Count];
+            for (var i = 0; i < sizes.Length; i++)
+                sizes[i] = cache ? PageSizes[i] : _file.GetPDFDocInfo(i);
+
+            return Array.AsReadOnly(sizes);
+        }
 
         private PdfDocument(Stream stream, string? password, bool disposeStream, Action<int>? validatePageCount)
         {
@@ -97,6 +107,16 @@ namespace PDFtoImage.Internals
                 bitmap?.Dispose();
                 throw;
             }
+        }
+
+        internal SKBitmap Render(int page, RenderOptions options, CancellationToken cancellationToken)
+        {
+            if (options == default)
+                options = new();
+
+            return Render(page, options.Width, options.Height, options.Dpi, options.Dpi, options.Rotation,
+                GetRenderFlags(options), options.WithFormFill, options.BackgroundColor ?? SKColors.White,
+                options.Bounds, options.UseTiling, options.WithAspectRatio, options.DpiRelativeToBounds, cancellationToken);
         }
 
         internal void Render(int page, RenderOptions options, IntPtr pixels, int rowBytes, CancellationToken cancellationToken = default) =>

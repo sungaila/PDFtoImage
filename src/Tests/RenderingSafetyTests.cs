@@ -95,7 +95,7 @@ namespace PDFtoImage.Tests
         public void InvalidRenderOptionsAreRejectedBeforeAllocatingPixels(RenderOptions options)
         {
             using var stream = new MemoryStream(Pdf);
-            using var document = PdfDocument.Load(stream, null, disposeStream: false);
+            using var document = Internals.PdfDocument.Load(stream, null, disposeStream: false);
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => document.Render(0, options,
                 (_, _) => throw new AssertFailedException("Invalid options must be rejected before allocating pixels."), TestContext!.CancellationToken));
         }
@@ -167,7 +167,7 @@ namespace PDFtoImage.Tests
         {
             var options = new RenderOptions(Width: width, Height: height, UseTiling: true, BackgroundColor: new SKColor(0x7F204080));
             using var expected = Conversion.ToImage(Pdf, options: options);
-            using var document = PdfDocument.Load(new MemoryStream(Pdf), null, disposeStream: true);
+            using var document = Internals.PdfDocument.Load(new MemoryStream(Pdf), null, disposeStream: true);
             var stride = expected.RowBytes + 16;
             var bytes = new byte[stride * height];
             bytes.AsSpan().Fill(0xA5);
@@ -211,7 +211,7 @@ namespace PDFtoImage.Tests
                         expected[a * stride + i] = (byte)((expected[a * stride + i] * a + 127) / 255);
 
             fixed (byte* pixels = bytes)
-                PdfDocument.PremultiplyPixels((IntPtr)pixels, width, 256, stride, TestContext!.CancellationToken);
+                Internals.PdfDocument.PremultiplyPixels((IntPtr)pixels, width, 256, stride, TestContext!.CancellationToken);
 
             Assert.AreSequenceEqual(expected, bytes);
         }

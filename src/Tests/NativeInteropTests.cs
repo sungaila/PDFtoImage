@@ -6,8 +6,9 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Versioning;
-#if NETFRAMEWORK
-using System.Diagnostics;
+using System.Threading.Tasks;
+#if !NETFRAMEWORK
+using System.Runtime.Loader;
 #endif
 
 namespace PDFtoImage.Tests
@@ -31,6 +32,14 @@ namespace PDFtoImage.Tests
             Assert.IsGreaterThan(0, size.Width);
             Assert.AreEqual((int)size.Width, PageSelection.RenderLastPageWidth(pdf));
             Assert.AreEqual((int)size.Width, PageSelection.RenderFirstPageWidth(pdf));
+        }
+
+        [TestMethod]
+        public async Task NetStandard20ConsumerCanUseAsyncInterfaces()
+        {
+            var pdf = ReadPdf();
+            using var image = Conversion.ToImage(pdf, options: new RenderOptions(Dpi: 72));
+            Assert.AreEqual(image.Width * 2, await PageSelection.RenderAsync(pdf, TestContext!.CancellationToken));
         }
 
         [TestMethod]
@@ -100,9 +109,60 @@ namespace PDFtoImage.Tests
             Assert.AreEqual(1, Conversion.GetPageCount(new MemoryStream(ReadPdf())));
         }
 
+#if !NETFRAMEWORK
+        [TestMethod]
+        public async Task SeparateLoadContextsSharePdfiumMonitorAndCanUnload()
+        {
+            const string childVariable = "PDFTOIMAGE_TEST_ASSEMBLY_LOAD_CONTEXT";
+            if (Environment.GetEnvironmentVariable(childVariable) == "1")
+            {
+                var pdf = ReadPdf();
+                using var document = PdfDocument.Open(pdf);
+                var context = new AssemblyLoadContext("PDFium alternate load context", isCollectible: true);
+                try
+                {
+                    var assembly = context.LoadFromAssemblyPath(typeof(Conversion).Assembly.Location);
+                    Assert.AreNotSame(typeof(Conversion).Assembly, assembly);
+                    const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+                    var firstLock = typeof(NativeMethods).GetField("LockString", flags)!.GetValue(null)!;
+                    var secondLock = assembly.GetType(typeof(NativeMethods).FullName!, throwOnError: true)!
+                        .GetField("LockString", flags)!.GetValue(null)!;
+                    Assert.AreSame(firstLock, secondLock);
+
+                    var secondCall = assembly.GetType(typeof(Conversion).FullName!, throwOnError: true)!
+                        .GetMethod(nameof(Conversion.GetPageCount), [typeof(byte[]), typeof(string)])!;
+                    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Task<object?> blocked;
+                    lock (firstLock)
+                    {
+                        blocked = Task.Run(() =>
+                        {
+                            started.SetResult();
+                            return secondCall.Invoke(null, [pdf, null]);
+                        });
+                        Assert.IsTrue(started.Task.Wait(TimeSpan.FromSeconds(5)));
+                        Assert.IsFalse(blocked.Wait(TimeSpan.FromMilliseconds(100)));
+                    }
+
+                    Assert.AreEqual(1, await blocked.WaitAsync(TimeSpan.FromSeconds(5)));
+                }
+                finally
+                {
+                    context.Unload();
+                }
+
+                using var rendered = document.ToImage(options: new RenderOptions(Dpi: 36));
+                Assert.IsGreaterThan(0, rendered.Width);
+                return;
+            }
+
+            await TestUtils.RunInChildAsync($"{typeof(NativeInteropTests).FullName}.{nameof(SeparateLoadContextsSharePdfiumMonitorAndCanUnload)}", childVariable);
+        }
+#endif
+
 #if NETFRAMEWORK
         [TestMethod]
-        public void AppDomainUnloadDoesNotDestroySharedLibrary()
+        public async Task AppDomainUnloadDoesNotDestroySharedLibrary()
         {
             const string childVariable = "PDFTOIMAGE_TEST_APPDOMAIN_UNLOAD";
             if (Environment.GetEnvironmentVariable(childVariable) == "1")
@@ -126,24 +186,7 @@ namespace PDFtoImage.Tests
             }
 
             // A regression can crash in native code. Keep it out of the parent test process.
-            var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location)
-            {
-                Arguments = "--filter FullyQualifiedName=PDFtoImage.Tests.NativeInteropTests.AppDomainUnloadDoesNotDestroySharedLibrary --output Minimal --progress off",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            start.EnvironmentVariables[childVariable] = "1";
-            using var process = Process.Start(start)!;
-            var output = process.StandardOutput.ReadToEndAsync();
-            var errorOutput = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(20000))
-            {
-                process.Kill();
-                Assert.Fail("AppDomain unload test timed out.");
-            }
-            Assert.AreEqual(0, process.ExitCode, output.GetAwaiter().GetResult() + errorOutput.GetAwaiter().GetResult());
+            await TestUtils.RunInChildAsync($"{typeof(NativeInteropTests).FullName}.{nameof(AppDomainUnloadDoesNotDestroySharedLibrary)}", childVariable);
         }
 
         public sealed class DomainPdfReader : MarshalByRefObject

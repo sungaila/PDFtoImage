@@ -62,5 +62,43 @@ namespace PDFtoImage.Parallel
         Task EncodeAsync(Stream pdfStream, Stream destination, ImageEncodingFormat format, Index page = default,
             bool leaveOpen = false, string? password = null, RenderOptions options = default,
             ImageEncodingOptions? encodingOptions = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default);
+
+#pragma warning disable RS0026 // The range overload requires a Range argument.
+        /// <summary>Renders and encodes the selected pages in workers and writes each image to its own destination.</summary>
+        /// <param name="pdfStream">The PDF to render.</param>
+        /// <param name="outputStreamFactory">Creates a separate writable stream for the specified output page.</param>
+        /// <param name="format">The image format.</param>
+        /// <param name="pages">The range of zero-based page indices, optionally counted from the end.</param>
+        /// <param name="leaveOpen">Whether the caller retains ownership of the PDF stream.</param>
+        /// <param name="leaveOutputOpen">Whether the caller retains ownership of streams returned by the factory.</param>
+        /// <param name="password">The optional PDF password.</param>
+        /// <param name="options">The rendering options.</param>
+        /// <param name="encodingOptions">Format-specific encoding options.</param>
+        /// <param name="priority">A suggested priority or a custom integer cast to <see cref="RequestPriority"/>.</param>
+        /// <param name="cancellationToken">Cancels pending rendering and output.</param>
+        /// <remarks>The factory is called in the requested order. The first failure stops the request and previously written data remains in the destinations.</remarks>
+        Task EncodePagesAsync(Stream pdfStream, Func<PdfPageOutputContext, Stream> outputStreamFactory, ImageEncodingFormat format,
+            Range pages, bool leaveOpen = false, bool leaveOutputOpen = false, string? password = null,
+            RenderOptions options = default, ImageEncodingOptions? encodingOptions = null,
+            RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default);
+
+        /// <summary>Renders and encodes the selected pages in workers and writes each image to its own destination.</summary>
+        /// <param name="pdfStream">The PDF to render.</param>
+        /// <param name="outputStreamFactory">Creates a separate writable stream for the specified output page.</param>
+        /// <param name="format">The image format.</param>
+        /// <param name="pages">Zero-based page indices in output order, or <see langword="null"/> for all pages.</param>
+        /// <param name="leaveOpen">Whether the caller retains ownership of the PDF stream.</param>
+        /// <param name="leaveOutputOpen">Whether the caller retains ownership of streams returned by the factory.</param>
+        /// <param name="password">The optional PDF password.</param>
+        /// <param name="options">The rendering options.</param>
+        /// <param name="encodingOptions">Format-specific encoding options.</param>
+        /// <param name="priority">A suggested priority or a custom integer cast to <see cref="RequestPriority"/>.</param>
+        /// <param name="cancellationToken">Cancels pending rendering and output.</param>
+        /// <remarks>The factory is called in the requested order. The first failure stops the request and previously written data remains in the destinations.</remarks>
+        Task EncodePagesAsync(Stream pdfStream, Func<PdfPageOutputContext, Stream> outputStreamFactory, ImageEncodingFormat format,
+            IEnumerable<int>? pages = null, bool leaveOpen = false, bool leaveOutputOpen = false, string? password = null,
+            RenderOptions options = default, ImageEncodingOptions? encodingOptions = null,
+            RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default);
+#pragma warning restore RS0026
     }
 }

@@ -38,9 +38,22 @@ public static class Program
         using var decoded = SkiaSharp.SKBitmap.Decode(encoded.ToArray());
         if (decoded is not { Width: 128, Height: 64 })
             throw new InvalidOperationException("The worker did not encode the expected PNG image.");
+
+        using var batchOutput = new MemoryStream();
+        await processor.EncodePagesAsync(File.OpenRead("SocialPreview.pdf"),
+            page => page == new PdfPageOutputContext(0, 0) ? batchOutput
+                : throw new InvalidOperationException("Unexpected output page."),
+            PDFtoImage.Parallel.ImageEncodingFormat.Png, 0..1, leaveOutputOpen: true,
+            options: new RenderOptions(Width: 128, Height: 64));
+        if (!batchOutput.ToArray().AsSpan().SequenceEqual(encoded.ToArray()))
+            throw new InvalidOperationException("The worker batch did not encode the expected PNG image.");
 #else
         Console.WriteLine("Renderer: PDFtoImage");
         using var bitmap = PDFtoImage.Conversion.ToImage(input, 0);
+        await using IPdfDocument document = PdfDocument.Open(File.ReadAllBytes("SocialPreview.pdf"));
+        using var preview = await document.ToImageAsync(options: new RenderOptions(Width: 128, Height: 64));
+        if (document.PageCount != 1 || preview is not { Width: 128, Height: 64 })
+            throw new InvalidOperationException("The document did not render the expected preview.");
 #endif
 
         Console.WriteLine($"SocialPreview.pdf size: {bitmap.Width}x{bitmap.Height}");

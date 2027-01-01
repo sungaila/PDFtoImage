@@ -99,6 +99,8 @@
 	<ItemGroup>
 		<PackageReference Include="SkiaSharp" PrivateAssets="analyzers" />
 		<PackageReference Include="Microsoft.Bcl.Memory" />
+		<!-- Modern assets carry the package's type forwarders for consumers compiled against netstandard2.0. -->
+		<PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
 		<PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
 	</ItemGroup>
 

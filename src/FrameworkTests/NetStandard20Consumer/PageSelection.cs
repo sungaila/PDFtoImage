@@ -1,5 +1,8 @@
+using System;
 using System.Drawing;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace PDFtoImage.FrameworkTests.NetStandard20Consumer
 {
@@ -17,6 +20,27 @@ namespace PDFtoImage.FrameworkTests.NetStandard20Consumer
         {
             using var page = Conversion.ToImages(pdf, 0..1, options: new RenderOptions { Dpi = 72 }).Single();
             return page.Width;
+        }
+
+        public static async Task<int> RenderAsync(byte[] pdf, CancellationToken cancellationToken)
+        {
+            IPdfDocument document = PdfDocument.Open((ReadOnlyMemory<byte>)pdf);
+            await using var lifetime = document.ConfigureAwait(false);
+            var width = 0;
+            await foreach (var image in document.ToImagesAsync(0..1, new RenderOptions(Dpi: 72), cancellationToken).ConfigureAwait(false))
+            {
+                using (image)
+                    width += image.Width;
+            }
+
+            await foreach (var image in Conversion.ToImagesAsync(pdf, 0..1,
+                options: new RenderOptions(Dpi: 72), cancellationToken: cancellationToken).ConfigureAwait(false))
+            {
+                using (image)
+                    width += image.Width;
+            }
+
+            return width;
         }
     }
 }

@@ -57,8 +57,8 @@ namespace PDFtoImage.Tests
         public void ThrowingStreamDisposeLeavesDocumentAndFileDisposed()
         {
             var stream = new TrackingStream(Pdf) { OnDispose = () => throw new IOException("dispose failure") };
-            var document = PdfDocument.Load(stream, null, disposeStream: true);
-            var file = (PdfFile)typeof(PdfDocument).GetField("_file", Fields)!.GetValue(document)!;
+            var document = Internals.PdfDocument.Load(stream, null, disposeStream: true);
+            var file = (PdfFile)typeof(Internals.PdfDocument).GetField("_file", Fields)!.GetValue(document)!;
             Assert.ThrowsExactly<IOException>(document.Dispose);
             AssertFileReleased(file);
             Assert.ThrowsExactly<ObjectDisposedException>(() => document.Render(0, new RenderOptions(Dpi: 40), (_, _) => throw new AssertFailedException(), TestContext!.CancellationToken));
