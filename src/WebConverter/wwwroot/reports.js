@@ -1,4 +1,6 @@
 import { benchmarkSummary, canarySummary, setupPins } from './report-overview.js';
+import { reportPath, reportRoute, validRunId } from './report-route.mjs';
+import { recentCanaryResults } from './canary-history.mjs';
 
 const colors = { green: '#198754', yellow: '#e5a317', red: '#d64550' };
 const states = { green: 'Passed', yellow: 'Bytes differ · identical pixels', red: 'Failed' };
@@ -72,10 +74,7 @@ function versions(row) {
     return `PDFtoImage ${v.Core}${v.Parallel ? ' · Parallel ' + v.Parallel : ''} · PDFium ${v.Pdfium} · SkiaSharp ${v.Skia}`;
 }
 
-function canaryView(ui, run, history) {
-    const selected = r => r.reports.find(p => p.platform === ui.platform.value);
-    const report = selected(run);
-    const historicalReports = history.map(selected);
+function canaryView(ui, report) {
     ui.context.textContent = [
         platforms[report.platform], report.arch, states[report.status], report.image,
         `${report.rows.filter(r => r.reused).length} reused combinations`
@@ -101,11 +100,7 @@ function canaryView(ui, run, history) {
         bars: { labels: tfms.map(framework), datasets: Object.keys(colors).map(status => ({
             label: states[status], backgroundColor: colors[status],
             data: tfms.map(tfm => count(report.rows.filter(r => r.runtime.tfm === tfm), status))
-        })) },
-        lines: Object.keys(colors).map(status => ({
-            label: states[status], borderColor: colors[status], backgroundColor: colors[status],
-            data: historicalReports.map(r => r?.rows.length ? count(r.rows, status) : null)
-        }))
+        })) }
     };
 }
 
@@ -124,20 +119,47 @@ function measurementValues(metric, encoding, throughput) {
     return values;
 }
 
-function renderBenchmarkTable(ui, rows, scenarios, revision) {
+function renderBenchmarkTable(ui, rows, scenarios, names, report, tfm) {
     const encoding = ui.scenario.value === 'encoding';
     const throughput = ui.scenario.value === 'render';
     const columns = ['Build', 'Scenario', 'Median (ms)', 'Sampled peak RSS (MiB)', 'Spread (ms)', 'Warmup (ms)'];
     if (!encoding) columns.push('Speedup');
     if (throughput) columns.push('Pages/s');
+    const metrics = rows.flatMap(row => scenarios.map(mode => row.measurements[mode]));
+    const retained = metrics.some(metric => metric?.memory?.retainedBytes != null);
+    const allocated = metrics.some(metric => metric?.allocatedBytes != null);
+    if (retained) columns.push('Final RSS (MiB)');
+    if (allocated) columns.push('Allocated host bytes/query');
     tableRow(ui.columns, [...columns, 'Same-run change'], 'th');
     for (const row of rows) {
         const { label, measurements } = row;
         const version = encoding ? row.versions.Parallel : row.versions.Core;
-        const source = label === 'master' ? revision : version;
+        const source = row.sha?.slice(0, 8) ?? version ?? '—';
         for (const mode of scenarios) {
-            const values = measurementValues(measurements[mode], encoding, throughput);
-            tableRow(ui.rows, [label + ' ' + source, modes[mode], ...values]);
+            const metric = measurements[mode];
+            const values = measurementValues(metric, encoding, throughput);
+            const change = element('div', values.pop());
+            for (const pair of report.comparisons ?? []) {
+                if (pair.tfm !== tfm || pair.candidate !== label || pair.reference === metric?.reference) continue;
+                if (pair.reference === 'release-default') continue;
+                const measured = pair.scenarios?.[mode];
+                const reference = pair.baseSha?.slice(0, 8) ?? pair.reference;
+                if (measured?.delta != null) {
+                    const delta = measured.candidateMs - measured.referenceMs;
+                    change.append(element('div', formatChange({ ...measured, reference, change: pair.change }) +
+                        ' (' + (delta > 0 ? '+' : '') + format(delta) + ' ms)'));
+                } else if (pair.reference === 'master-previous') {
+                    change.append(element('div', 'Previous master · ' + (pair.reason ?? pair.status)));
+                }
+            }
+            if (ui.scenario.value === 'tiling-dpi' && mode.endsWith('-on')) {
+                const off = measurements[mode.replace(/-on$/, '-off')];
+                if (off?.ms > 0 && metric?.ms != null)
+                    change.append(element('div', ((metric.ms / off.ms - 1) * 100).toFixed(1) + '% vs tiling off'));
+            }
+            if (retained) values.push(format(metric?.memory?.retainedBytes == null ? null : metric.memory.retainedBytes / 1048576));
+            if (allocated) values.push(metric?.allocatedBytes?.toLocaleString());
+            tableRow(ui.rows, [label + ' ' + source, names[mode] ?? mode, ...values, change]);
         }
         detail(ui.details, label + ' · ' + versions(row),
             [row.error, row.unavailable, JSON.stringify({ runtime: row.runtime, measurements, packages: row.graph }, null, 2)].filter(Boolean).join('\n'));
@@ -158,27 +180,47 @@ function chartValue(measurement, memory) {
     return memory ? memoryMiB(measurement) : measurement?.ms ?? null;
 }
 
-function benchmarkView(ui, run) {
+function benchmarkView(ui, run, wanted, select) {
     const report = run.reports.find(r => r.platform === ui.platform.value);
     const tfms = [...new Set(report.rows.map(r => r.runtime.tfm))];
-    options(ui.runtime, tfms.map(tfm => [tfm, framework(tfm)]));
+    select(ui.runtime, tfms.map(tfm => [tfm, framework(tfm)]), 'runtime', wanted);
     const tfm = ui.runtime.value;
     const builds = report.rows.filter(r => r.runtime.tfm === tfm);
     const available = new Set(builds.flatMap(row => Object.keys(row.measurements)));
-    const groups = Object.entries(benchmarkGroups).filter(([, group]) => group.modes.some(mode => available.has(mode)));
-    options(ui.scenario, groups.map(([key, group]) => [key, group.label]));
-    const group = benchmarkGroups[ui.scenario.value] ?? benchmarkGroups.jpeg;
-    const scenarios = group.modes.filter(mode => available.has(mode));
+    const groups = new Map(Object.entries(benchmarkGroups));
+    const names = { ...modes };
+    for (const [mode, definition] of Object.entries(report.scenarios ?? {})) {
+        if (!definition.group || !definition.label) continue;
+        if (!groups.has(definition.group)) groups.set(definition.group, { label: definition.groupLabel, modes: [] });
+        groups.get(definition.group).modes.push(mode);
+        names[mode] = definition.label;
+    }
+    const choices = [...groups].filter(([, group]) => group.modes.some(mode => available.has(mode)));
+    select(ui.scenario, choices.map(([key, group]) => [key, group.label]), 'scenario', wanted);
+    const group = groups.get(ui.scenario.value);
+    let scenarios = group?.modes.filter(mode => available.has(mode)) ?? [];
+    const resolution = ui.scenario.value === 'tiling-dpi';
+    ui.dpi.parentElement.hidden = !resolution;
+    if (resolution) {
+        const dpis = [...new Set(scenarios.map(mode => report.scenarios[mode].dpi))].sort((a, b) => a - b);
+        select(ui.dpi, dpis.map(dpi => [String(dpi), dpi + ' DPI']), 'dpi', wanted);
+        scenarios = scenarios.filter(mode => String(report.scenarios[mode].dpi) === ui.dpi.value);
+    } else {
+        options(ui.dpi, []);
+    }
     const rows = ui.scenario.value === 'encoding'
         ? builds.filter(row => scenarios.some(mode => row.measurements[mode])) : builds;
     const revision = run.sha?.slice(0, 8);
-    const context = [report.cpu, report.arch, report.os, report.image, rows[0]?.runtime.patch, revision];
+    const context = [run.type === 'comparison' ? 'Direct comparison' : null,
+        report.cpu, report.arch, report.os, report.image, rows[0]?.runtime.patch, revision && 'Workflow ' + revision];
     ui.context.textContent = context.filter(Boolean).join(' · ');
-    renderBenchmarkTable(ui, rows, scenarios, revision);
+    const perQuery = scenarios.length > 0 && scenarios.every(mode => report.scenarios?.[mode]?.queries);
+    ui['time-heading'].textContent = perQuery ? 'Time per query · ms' : 'Time per job · ms';
+    renderBenchmarkTable(ui, rows, scenarios, names, report, tfm);
     const bars = memory => ({
         labels: rows.map(r => r.label),
         datasets: scenarios.map((mode, i) => ({
-            label: modes[mode], backgroundColor: palette[i], data: rows.map(r => chartValue(r.measurements[mode], memory))
+            label: names[mode], backgroundColor: palette[i], data: rows.map(r => chartValue(r.measurements[mode], memory))
         }))
     });
     return { bars: bars(false), memory: bars(true) };
@@ -202,20 +244,22 @@ function validRun(run, id, canary) {
             Array.isArray(report.errors) && Array.isArray(report.rows) && report.rows.every(row => validRow(row, canary)));
 }
 
-function createPlot(canvas, { type, data, stacked = false, single = false, callbacks, plugins = [] }) {
+function createPlot(canvas, { type, data, stacked = false, single = false, callbacks, plugins = [], statusLabels }) {
     const color = getComputedStyle(canvas).color;
     return new Chart(canvas, {
         type, data, plugins, options: {
             responsive: true, maintainAspectRatio: false, animation: false, color,
             interaction: { intersect: false, mode: 'index' },
             plugins: {
-                legend: { display: !single, position: 'bottom', labels: { boxWidth: 12, color, usePointStyle: type === 'line' } },
+                legend: { display: !single && !statusLabels, position: 'bottom', labels: { boxWidth: 12, color, usePointStyle: type === 'line' } },
                 tooltip: { callbacks, displayColors: !single, bodyFont: { size: 11 } }
             },
             scales: {
                 x: { stacked, offset: type === 'bar' || single, grid: { display: false }, ticks: { color, maxTicksLimit: 6 } },
-                y: { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
-                    grid: { color: 'rgba(125,135,145,.2)' } }
+                y: statusLabels
+                    ? { type: 'category', labels: statusLabels, reverse: true, offset: true, ticks: { color } }
+                    : { stacked, beginAtZero: true, grace: single ? '25%' : 0, ticks: { color, precision: stacked ? 0 : undefined },
+                        grid: { color: 'rgba(125,135,145,.2)' } }
             }
         }
     });
@@ -233,28 +277,32 @@ function selectSeries(ui, series) {
     const runners = [...new Set(series.map(runner))];
     options(ui.runner, runners.map(name => [name, name]));
     const candidates = series.filter(s => runner(s) === ui.runner.value);
+    const dpi = ui['overview-dpi'];
+    const resolutions = [...new Set(candidates.map(s => s.dpi).filter(Boolean))].sort((a, b) => a - b);
+    options(dpi, resolutions.map(value => [String(value), value + ' DPI']));
+    const setups = candidates.filter(s => !s.dpi || s.dpi === resolutions[0]);
     const counts = new Map();
-    const choices = candidates.map(s => {
+    const choices = setups.map(s => {
         const n = (counts.get(s.group) ?? 0) + 1;
         counts.set(s.group, n);
-        const label = benchmarkGroups[s.group].label;
+        const label = s.label ?? benchmarkGroups[s.group]?.label ?? s.group;
         return [s.group + n, n === 1 ? label : label + ' · older setup ' + (n - 1)];
     });
     options(ui.workload, choices);
-    return candidates[ui.workload.selectedIndex];
+    const selected = setups[ui.workload.selectedIndex];
+    dpi.parentElement.hidden = !selected.dpi;
+    if (!selected.dpi) return selected;
+    const setupIndex = setups.filter(s => s.group === selected.group).indexOf(selected);
+    const matching = candidates.filter(s => s.group === selected.group && String(s.dpi) === dpi.value);
+    return matching[setupIndex] ?? matching[0] ?? selected;
 }
 
-function setupTabs(host, activate) {
+function setupTabs(host, navigate) {
     const tabs = [...host.querySelectorAll('[role=tab]')];
     for (const tab of tabs) {
         tab.onclick = () => {
             if (tab.getAttribute('aria-selected') === 'true') return;
-            for (const other of tabs) {
-                other.setAttribute('aria-selected', String(other === tab));
-                other.tabIndex = other === tab ? 0 : -1;
-                host.querySelector('#' + other.getAttribute('aria-controls')).hidden = other !== tab;
-            }
-            activate();
+            navigate(tab.id === 'run-tab');
         };
         tab.onkeydown = event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -266,12 +314,22 @@ function setupTabs(host, activate) {
             next.click();
         };
     }
+    return run => {
+        for (const tab of tabs) {
+            const selected = (tab.id === 'run-tab') === run;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+            host.querySelector('#' + tab.getAttribute('aria-controls')).hidden = !selected;
+        }
+    };
 }
 
-export function mount(host, kind) {
+export function mount(host, kind, navigation, address) {
     const ui = {};
     for (const name of ['state', 'content', 'run', 'context', 'platform', 'runtime', 'scenario', 'job', 'columns',
-        'rows', 'details', 'errors', 'second', 'bars', 'refresh', 'range', 'more', 'summary', 'message', 'runner', 'workload'])
+        'rows', 'details', 'errors', 'second', 'bars', 'refresh', 'range', 'more', 'summary', 'message', 'runner', 'workload',
+        'dpi', 'overview-dpi', 'time-heading', 'share', 'share-status', 'share-url',
+        'history-chart', 'history-message', 'history-plot'])
         ui[name] = host.querySelector('[data-' + name + ']');
 
     const controller = new AbortController();
@@ -279,7 +337,13 @@ export function mount(host, kind) {
     const canary = kind === 'canary';
     const overview = host.querySelector('#overview');
     let remaining = [];
+    let records = [];
+    let route = reportRoute(kind, address, document.baseURI);
+    let currentPath = reportPath(kind, route.run ? route.selection : null);
+    let selectionErrors = [];
     let history = [];
+    let canaryHistory = [];
+    let canaryHistoryUnavailable = false;
     let summary;
     let cachedSummary = false;
     let cachedRuns = false;
@@ -319,33 +383,82 @@ export function mount(host, kind) {
         plots.push(createPlot(canvas, config));
     }
 
-    function drawRun() {
-        const run = history.find(r => r.id === ui.run.value) ?? history[0];
-        options(ui.platform, run.reports.map(r => [r.platform, platforms[r.platform]]));
-        ui.job.href = 'https://github.com/sungaila/PDFtoImage/actions/runs/' + run.id.split('-')[0];
-        ui.errors.textContent = run.reports.filter(r => !canary || r.platform === ui.platform.value).flatMap(r =>
+    function selectFilter(control, choices, key, wanted) {
+        options(control, choices);
+        if (!wanted[key]) return;
+        if (choices.some(([value]) => value === wanted[key])) control.value = wanted[key];
+        else selectionErrors.push('Unavailable ' + key + ': ' + wanted[key] + '. Select another value.');
+    }
+
+    function drawRun(wanted) {
+        const run = history.find(r => r.id === ui.run.value);
+        if (!run) return;
+        selectionErrors = [];
+        selectFilter(ui.platform, run.reports.map(r => [r.platform, platforms[r.platform]]), 'runner', wanted);
+        const [runId, attempt] = run.id.split('-');
+        ui.job.href = 'https://github.com/sungaila/PDFtoImage/actions/runs/' + runId + '/attempts/' + attempt;
+        const issues = run.reports.filter(r => r.platform === ui.platform.value).flatMap(r =>
             [...r.errors, ...r.rows.map(row => row.error).filter(Boolean)].map(message => platforms[r.platform] + ' · ' + message)
-        ).join('\n');
+        );
         for (const box of [ui.columns, ui.rows, ui.details]) box.replaceChildren();
-        const chronological = history.slice().reverse();
-        const view = canary ? canaryView(ui, run, chronological) : benchmarkView(ui, run);
+        const view = canary ? canaryView(ui, run.reports.find(r => r.platform === ui.platform.value))
+            : benchmarkView(ui, run, wanted, selectFilter);
+        ui.errors.textContent = [...selectionErrors, ...issues].join('\n');
+        ui.share.href = new URL(reportPath(kind, readSelection()), document.baseURI).href;
         if (!globalThis.Chart) {
             ui.errors.append('\nCharts unavailable. Results are listed below.');
             return;
         }
         plot(ui.bars, { type: 'bar', data: view.bars, stacked: canary });
-        plot(ui.second, canary
-            ? { type: 'line', data: { labels: chronological.map(r => r.date.slice(0, 10)), datasets: view.lines } }
-            : { type: 'bar', data: view.memory });
+        if (!canary) plot(ui.second, { type: 'bar', data: view.memory });
     }
 
-    function draw() {
+    function drawCanaryHistory() {
+        const runs = canaryHistory;
+        const hasResults = runs.some(run => Object.hasOwn(states, run.status));
+        const chartReady = hasResults && Boolean(globalThis.Chart);
+        ui['history-plot'].hidden = !chartReady;
+        const message = ui['history-message'];
+        message.hidden = chartReady;
+        if (!chartReady) {
+            message.textContent = canaryHistoryUnavailable || hasResults
+                ? 'Compatibility history unavailable.' : 'No compatibility history available yet.';
+            return;
+        }
+
+        // The archive already pools runner results, including runner failures.
+        plot(ui['history-chart'], {
+            type: 'line',
+            statusLabels: [states.red, states.yellow, states.green],
+            callbacks: {
+                title: items => {
+                    const run = runs[items[0].dataIndex];
+                    return dateTime(run.date) + ' · #' + run.workflowId;
+                },
+                label: item => item.raw
+            },
+            data: {
+                labels: runs.map(run => run.date.slice(0, 10)),
+                datasets: [{
+                    data: runs.map(run => states[run.status] ?? null),
+                    pointBackgroundColor: runs.map(run => colors[run.status] ?? 'transparent'),
+                    pointBorderColor: runs.map(run => colors[run.status] ?? 'transparent'),
+                    pointRadius: 4, borderColor: '#75808a', showLine: true
+                }]
+            }
+        });
+    }
+
+    function draw(wanted = route.selection) {
         clearPlots();
         if (overview.hidden) {
-            if (history.length) drawRun();
-        } else if (!canary && summary?.series?.length && globalThis.Chart) {
+            if (history.length) drawRun(wanted);
+        } else if (canary && summary?.packages) {
+            drawCanaryHistory();
+        } else if (summary?.series?.length && globalThis.Chart) {
             const series = selectSeries(ui, summary.series);
-            benchmarkSummary(overview, series, benchmarkGroups[series.group].modes, plot);
+            const metrics = series.modes ?? benchmarkGroups[series.group].modes;
+            benchmarkSummary(overview, series, metrics, series.names ?? modes, plot);
         }
     }
 
@@ -371,8 +484,19 @@ export function mount(host, kind) {
             ui.message.textContent = 'No measurements available yet.';
             return;
         }
-        if (canary) canarySummary(overview, summary, states);
-        else await charts();
+        if (!canary) {
+            await charts();
+            return;
+        }
+        canarySummary(overview, summary, states);
+        if (refresh || !records.length) {
+            try {
+                await fetchRuns(false, current);
+            } catch {
+                if (current()) canaryHistoryUnavailable = true;
+            }
+        }
+        await charts().catch(() => {});
     }
 
     async function loadBatch(records) {
@@ -381,45 +505,87 @@ export function mount(host, kind) {
         // A whole batch can be missing. Advance by attempted records, not successful downloads.
         while (offset < records.length && !results.length && !controller.signal.aborted) {
             const batch = records.slice(offset, offset + 12);
-            const responses = await Promise.allSettled(batch.map(r => request('runs/' + r.id + '.json')));
-            responses.forEach((result, i) => {
-                if (result.status === 'fulfilled' && validRun(result.value, batch[i].id, canary))
-                    results.push(result.value);
-            });
+            const responses = await Promise.allSettled(batch.map(r => fetchRun(r.id)));
+            for (const result of responses)
+                if (result.status === 'fulfilled') results.push(result.value.data);
             offset += batch.length;
         }
         return { results, offset, fetched: Date.now() };
     }
 
-    async function fetchRuns(refresh, append, current) {
-        let records = remaining;
-        async function latest() {
-            const index = await request('index.json');
-            if (index.kind !== kind || index.schema !== 1 || !Array.isArray(index.runs))
-                throw new Error('Unsupported archive format');
-            records = index.runs;
-            const batch = await loadBatch(records);
-            if (records.length && !batch.results.length) throw new Error('No results available.');
-            return batch;
+    function fetchRun(id) {
+        if (!validRunId(id)) throw new Error('Invalid run identifier.');
+        return snapshot('runs/' + id + '.json', async () => {
+            const run = await request('runs/' + id + '.json');
+            if (!validRun(run, id, canary)) throw new Error('Invalid archived run.');
+            return run;
+        });
+    }
+
+    async function fetchRuns(append, current) {
+        let entries = remaining;
+        let cached = false;
+        if (!append) {
+            const result = await snapshot('index.json', async () => {
+                const index = await request('index.json');
+                if (index.kind !== kind || index.schema !== 1 || !Array.isArray(index.runs))
+                    throw new Error('Unsupported archive format');
+                return index;
+            });
+            entries = result.data.runs.filter(r => validRunId(r.id));
+            cached = result.cached;
         }
-        // Keep only the first successful batch, without the full archive index.
-        const { data, cached = false } = append ? { data: await loadBatch(records) } : await snapshot('runs.json', latest);
+        const data = await loadBatch(entries);
         if (!current()) return;
+        if (!append) {
+            records = entries;
+            if (canary) {
+                canaryHistory = recentCanaryResults(entries);
+                canaryHistoryUnavailable = entries.length > 0 && !canaryHistory.length;
+            }
+        }
         cachedRuns = cached;
-        remaining = cached ? [] : records.slice(data.offset);
-        history = append ? history.concat(data.results) : data.results;
-        options(ui.run, history.map(r => [r.id, dateTime(r.date)]));
-        if (refresh) ui.run.selectedIndex = 0;
+        remaining = entries.slice(data.offset);
+        const runs = append ? [...history, ...data.results] : data.results;
+        history = [...new Map(runs.map(run => [run.id, run])).values()];
         ui.range.textContent = history.length + ' runs · last fetched ' + dateTime(data.fetched);
         ui.more.hidden = !remaining.length;
     }
 
+    function listRuns(id) {
+        const order = new Map(records.map((record, i) => [record.id, i]));
+        history.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+        options(ui.run, history.map(run => [run.id,
+            dateTime(run.date) + ' · #' + run.id + (run.type === 'comparison' ? ' · comparison' : '')]));
+        if (id) ui.run.value = id;
+    }
+
     async function loadRuns(refresh, append, current) {
-        if (refresh || append || !history.length) await fetchRuns(refresh, append, current);
+        if (refresh || append || !records.length) await fetchRuns(append, current);
         if (!current()) return;
+        const id = route.selection.run ?? history[0]?.id;
+        let missingRun = false;
+        if (id && !history.some(run => run.id === id)) {
+            try {
+                if (!records.some(record => record.id === id)) throw new Error('Run not in archive');
+                const result = await fetchRun(id);
+                if (!current()) return;
+                cachedRuns ||= result.cached;
+                history.push(result.data);
+            } catch {
+                if (!current()) return;
+                missingRun = true;
+            }
+        }
+        listRuns(id);
         ui.content.hidden = !history.length;
+        host.querySelector('#run').classList.toggle('missing-run', missingRun);
+        if (missingRun) {
+            ui.state.textContent = 'Run ' + id + ' is unavailable. Select another run or refresh.';
+            return;
+        }
         if (!history.length) {
-            ui.state.textContent = 'Awaiting the first published run.';
+            ui.state.textContent = records.length ? 'No archived runs could be loaded.' : 'Awaiting the first published run.';
             return;
         }
         updateStatus(ui.state, history[0].date, canary);
@@ -437,7 +603,10 @@ export function mount(host, kind) {
         try {
             if (overview.hidden) await loadRuns(refresh, append, current);
             else await loadSummary(refresh, current);
-            if (current()) draw();
+            if (current()) {
+                draw();
+                if (route.run && ui.run.value && !selectionErrors.length) updateUrl(readSelection(), true);
+            }
         } catch (error) {
             if (!current()) return;
             if (overview.hidden) ui.state.textContent = 'Could not load results. ' + error.message;
@@ -451,15 +620,83 @@ export function mount(host, kind) {
         }
     }
 
-    setupTabs(host, () => load());
+    function readSelection() {
+        return {
+            run: ui.run.value, runner: ui.platform.value, runtime: ui.runtime?.value,
+            scenario: ui.scenario?.value, dpi: ui.dpi?.value
+        };
+    }
+
+    function updateUrl(selection, replace = false) {
+        const path = reportPath(kind, selection);
+        if (path === currentPath) return;
+        void navigation.invokeMethodAsync('NavigateReport', path, replace).catch(error => {
+            if (!controller.signal.aborted) ui.state.textContent = 'Could not open the report. ' + error.message;
+        });
+    }
+
+    const activate = setupTabs(host, run => updateUrl(run ? {} : null));
+    activate(route.run);
     if (canary) setupPins(host, controller.signal);
     ui.refresh.onclick = () => load(true);
     ui.more.onclick = () => load(false, true);
-    host.onchange = draw;
-    const theme = new MutationObserver(draw);
+    host.onchange = event => {
+        if (!route.run) {
+            draw();
+            return;
+        }
+        if (!ui.run.value) return;
+        const selection = readSelection();
+        if (event.target === ui.run) {
+            updateUrl({ run: selection.run });
+            return;
+        }
+        if (event.target === ui.platform) {
+            delete selection.runtime;
+            delete selection.scenario;
+            delete selection.dpi;
+        } else if (event.target === ui.runtime) {
+            delete selection.scenario;
+            delete selection.dpi;
+        } else if (event.target === ui.scenario) {
+            delete selection.dpi;
+        }
+        clearPlots();
+        drawRun(selection);
+        updateUrl(readSelection());
+    };
+    ui.share.onclick = async event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const url = ui.share.href;
+        ui['share-url'].hidden = true;
+        try {
+            await navigator.clipboard.writeText(url);
+            if (ui.share.href === url) ui['share-status'].textContent = 'Link copied';
+        } catch {
+            if (ui.share.href !== url) return;
+            ui['share-status'].textContent = 'Copy this link';
+            ui['share-url'].value = url;
+            ui['share-url'].hidden = false;
+            ui['share-url'].select();
+        }
+    };
+    const theme = new MutationObserver(() => draw());
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
     void load();
     return {
+        locationChanged(url) {
+            const next = reportRoute(kind, url, document.baseURI);
+            const path = reportPath(kind, next.run ? next.selection : null);
+            if (path === currentPath) return;
+            currentPath = path;
+            route = next;
+            if (next.run) ui.share.href = new URL(path, document.baseURI).href;
+            activate(route.run);
+            ui['share-status'].textContent = '';
+            ui['share-url'].hidden = true;
+            void load();
+        },
         dispose() {
             controller.abort();
             theme.disconnect();

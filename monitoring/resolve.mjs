@@ -38,6 +38,7 @@ const requests = {
     comparison: process.env.MONITOR_COMPARISON?.trim() || undefined
 };
 const publish = process.env.MONITOR_PUBLISH === 'true';
+const publishComparison = process.env.MONITOR_PUBLISH_COMPARISON === 'true';
 const scheduled = process.env.GITHUB_EVENT_NAME === 'schedule';
 const plan = {
     kind, mode: 'artifact', requests, commits: {}, runtimes: [], versions: {}, errors: {},
@@ -112,6 +113,9 @@ async function resolvePlan() {
     if (publish && (Object.values(requests).some(Boolean) || process.env.GITHUB_REF !== 'refs/heads/master'))
         throw new Error('Publication requires master and no version or source overrides');
     if (requests.comparison && canary) throw new Error('A comparison ref requires Benchmark');
+    if (publishComparison && (kind !== 'benchmark' || !requests.comparison || publish || scheduled ||
+        process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || process.env.GITHUB_REF !== 'refs/heads/master'))
+        throw new Error('Comparison publication requires a manual Benchmark on master, a comparison ref and publish disabled');
     for (const version of [requests.pdfium, requests.skia]) {
         if (version && !semver.test(version)) throw new Error('Expected an exact NuGet version: ' + version);
     }
@@ -134,6 +138,8 @@ if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'plan=' + JSON.stringify(plan) + '\n');
     appendFileSync(process.env.GITHUB_OUTPUT, `sdks<<END\n${sdks}\nEND\n`);
     appendFileSync(process.env.GITHUB_OUTPUT, 'mode=' + plan.mode + '\n');
+    if (!plan.errors.inputs && (publishComparison || plan.mode === 'archive'))
+        appendFileSync(process.env.GITHUB_OUTPUT, 'publication=' + (publishComparison ? 'comparison' : 'regular') + '\n');
 }
 if (plan.errors.inputs || plan.errors.source || plan.errors.comparison || (plan.mode === 'artifact' && plan.errors.dotnet))
     process.exitCode = 1;

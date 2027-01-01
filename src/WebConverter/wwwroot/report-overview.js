@@ -1,29 +1,32 @@
 const symbols = { green: '✓', yellow: '!', red: '×' };
 const pointStyles = ['circle', 'rectRot', 'triangle'];
-const labels = {
-    jpeg: ['Serial', 'Parallel cold', 'Parallel warm'],
-    encoding: ['JPEG', 'PNG', 'WebP']
-};
+
+function positionPin(button, tip) {
+    if (tip.hidden) return;
+    const rect = button.getBoundingClientRect();
+    const inset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    if (rect.bottom < inset || rect.top > window.innerHeight) {
+        tip.hidden = true;
+        return;
+    }
+    const left = rect.left + (rect.width - tip.offsetWidth) / 2;
+    tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
+    const cell = button.closest('th').getBoundingClientRect();
+    const above = cell.top - tip.offsetHeight;
+    tip.style.top = (above < inset + 8 ? cell.bottom : above) + 'px';
+}
+
+function setPinVisibility(button, tip, visible) {
+    tip.hidden = !visible;
+    if (visible) positionPin(button, tip);
+}
 
 export function setupPins(host, signal) {
     for (const button of host.querySelectorAll('.pin')) {
         const tip = button.nextElementSibling;
-        function hide() { tip.hidden = true; }
-        function position() {
-            if (tip.hidden) return;
-            const rect = button.getBoundingClientRect();
-            const inset = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-            if (rect.bottom < inset || rect.top > window.innerHeight) return hide();
-            const left = rect.left + (rect.width - tip.offsetWidth) / 2;
-            tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
-            const cell = button.closest('th').getBoundingClientRect();
-            const above = cell.top - tip.offsetHeight;
-            tip.style.top = (above < inset + 8 ? cell.bottom : above) + 'px';
-        }
-        function show() {
-            tip.hidden = false;
-            position();
-        }
+        const show = setPinVisibility.bind(null, button, tip, true);
+        const hide = setPinVisibility.bind(null, button, tip, false);
+        const position = positionPin.bind(null, button, tip);
         button.onfocus = show;
         button.onclick = show;
         button.onblur = hide;
@@ -116,7 +119,7 @@ function buildLabel(point, source) {
     return 'PDFtoImage ' + v.Core + (v.Parallel ? ' · Parallel ' + v.Parallel : '');
 }
 
-function tooltip(points, modes, names, source, memory) {
+function tooltip(points, modes, names, source, metricKey, countKey, unit) {
     const single = points.length === 1;
     const build = item => points[single ? 0 : item.dataIndex];
     return {
@@ -124,10 +127,13 @@ function tooltip(points, modes, names, source, memory) {
         label(item) {
             const i = single ? item.dataIndex : item.datasetIndex;
             const metric = build(item).measurements[modes[i]];
-            const count = memory ? metric.memoryRuns : metric.timeRuns;
-            const label = names[i] + '  ' + item.formattedValue + (memory ? ' MiB' : ' ms') +
-                ' · ' + count + (count === 1 ? ' run' : ' runs');
-            return memory && metric.limitedCoverage ? [label, 'Few memory samples'] : label;
+            const count = metric[countKey];
+            let label = names[i] + '  ' + item.formattedValue + ' ' + unit;
+            if (count != null) {
+                const suffix = count === 1 ? ' run' : ' runs';
+                label += ' · ' + count + suffix;
+            }
+            return metricKey === 'peakBytes' && metric.limitedCoverage ? [label, 'Few memory samples'] : label;
         },
         afterBody(items) {
             if (!items.length) return [];
@@ -156,12 +162,19 @@ const singleBuild = {
     }
 };
 
-function metricPlot(points, source, group, modes, memory, colors) {
-    const names = labels[group];
+const chartMetrics = {
+    time: ['ms', 'timeRuns', 'ms'],
+    memory: ['peakBytes', 'memoryRuns', 'MiB'],
+    allocated: ['allocatedBytes', 'allocatedRuns', 'bytes/query'],
+    retained: ['retainedBytes', 'retainedRuns', 'MiB']
+};
+
+function metricPlot(points, source, modes, names, chart, colors) {
+    const [key, count, unit] = chartMetrics[chart];
     const value = (point, mode) => {
-        const metric = point.measurements[mode];
-        if (!memory) return metric?.ms ?? null;
-        return metric?.peakBytes == null ? null : metric.peakBytes / 1048576;
+        const measurement = point.measurements[mode]?.[key];
+        if (measurement == null) return null;
+        return unit === 'MiB' ? measurement / 1048576 : measurement;
     };
     const single = points.length === 1;
     const datasets = single ? [{
@@ -179,12 +192,13 @@ function metricPlot(points, source, group, modes, memory, colors) {
     });
     return {
         type: 'line', data: { labels: single ? names : ticks, datasets },
-        callbacks: tooltip(points, modes, names, source, memory),
+        callbacks: tooltip(points, modes, names, source, key, count, unit),
         single, plugins: single ? [singleBuild] : []
     };
 }
 
-export function benchmarkSummary(host, series, modes, plot) {
+export function benchmarkSummary(host, series, modes, labels, plot) {
+    const names = modes.map(mode => labels[mode] ?? mode);
     const dark = document.documentElement.dataset.bsTheme === 'dark';
     const colors = dark ? ['#5dd4a8', '#81baff', '#d2a4ff'] : ['#13815a', '#2669bb', '#8743b8'];
     for (const section of host.querySelectorAll('[data-source]')) {
@@ -194,8 +208,10 @@ export function benchmarkSummary(host, series, modes, plot) {
         section.querySelector('[data-period]').textContent = points.length === 1
             ? buildLabel(points[0], source) : '';
         for (const canvas of section.querySelectorAll('canvas')) {
-            const config = metricPlot(points, source, series.group, modes, canvas.dataset.chart === 'memory', colors);
+            const chart = canvas.dataset.chart;
+            const config = metricPlot(points, source, modes, names, chart, colors);
             const empty = !config.data.datasets.some(set => set.data.some(Number.isFinite));
+            canvas.closest('.panel').hidden = empty && (chart === 'allocated' || chart === 'retained');
             canvas.parentElement.hidden = empty;
             canvas.parentElement.nextElementSibling.hidden = !empty;
             if (!empty) plot(canvas, config);

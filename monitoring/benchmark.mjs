@@ -2,14 +2,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { compareRuntime } from './benchmark-comparisons.mjs';
 import { hasParallel, legacyParallel, sourceRoot } from './sources.mjs';
 import { join, resolve } from 'node:path';
-import { createDocumentFixture, documentDpi, documentPageCount } from './benchmark-fixture.mjs';
+import { document, documentDpi, documentPageCount } from './benchmark-fixture.mjs';
+import { createCases } from './benchmark-cases.mjs';
 import { artifact, available, build, execute, hash, index, plan, platform, report, runtimeList, save } from './common.mjs';
 
 const fixture = resolve('src/Tests/Assets/Wikimedia_Commons_web.pdf');
 const repetitions = 5;
 report.suite = 1;
 report.fixture = hash(fixture);
-const document = createDocumentFixture(resolve('monitoring/obj/benchmark-fixtures'));
+const cases = createCases(hash, { wikimedia: fixture, mixed: document.pdf });
 const documentHash = hash(document.pdf);
 const documentScenario = { version: 1, fixture: documentHash, pages: documentPageCount };
 const image = { version: 1, fixture: report.fixture, dpi: 144, width: 840, height: 1190 };
@@ -31,7 +32,8 @@ report.scenarios = {
     'sizes-parallel': { ...documentScenario, queries: 50, workers: 1 },
     'render-async': { ...documentScenario, dpi: documentDpi },
     'render-async-cold': { ...documentScenario, dpi: documentDpi, workers: 2 },
-    'render-async-warm': { ...documentScenario, dpi: documentDpi, workers: 2 }
+    'render-async-warm': { ...documentScenario, dpi: documentDpi, workers: 2 },
+    ...Object.fromEntries(Object.entries(cases).map(([id, entry]) => [id, entry.definition]))
 };
 
 const renderScenarios = ['render-async', 'render-async-cold', 'render-async-warm'];
@@ -78,13 +80,14 @@ function combinations(current, previous) {
 }
 
 function benchmarkScenarios(row, legacy) {
-    const scenarios = ['pages', 'jpeg', 'sizes'];
+    const scenarios = ['pages', 'jpeg', 'sizes', ...Object.keys(cases).filter(id => !cases[id].definition.parallel)];
     if (row.runtime.patch) scenarios.push('render-async');
     const { Parallel } = row.versions;
     if (!Parallel) return scenarios;
     scenarios.push('render-async-cold');
     if (legacy) row.unavailable = 'EncodeAsync, WarmupAsync and GetPageSizesAsync require Parallel 2 or later';
-    else scenarios.push('cold', 'warm', ...Object.keys(encodingScenarios), 'sizes-parallel', 'render-async-warm');
+    else scenarios.push('cold', 'warm', ...Object.keys(encodingScenarios), 'sizes-parallel', 'render-async-warm',
+        ...Object.keys(cases).filter(id => cases[id].definition.parallel));
     return scenarios;
 }
 
@@ -203,6 +206,10 @@ function measure({ scenario, cwd, metric, runtime }) {
 
 function runSample(cwd, scenario, extra = []) {
     const exe = platform === 'Win32' ? 'Benchmark.exe' : 'Benchmark';
+    const entry = cases[scenario];
+    if (entry) return execute(join(cwd, exe), [
+        entry.pdf, scenario, '--case', ...entry.args, ...extra
+    ], cwd).split('\n').at(-1);
     const args = scenario.startsWith('sizes') || scenario.startsWith('render-async')
         ? [document.pdf, scenario, document.expected, String(documentDpi)]
         : [fixture, scenario];
@@ -215,11 +222,13 @@ function measureMemory({ scenario, cwd, metric }) {
         const line = runSample(cwd, scenario, ['--memory']);
         const [tag, ...fields] = line.split(' ');
         const values = fields.map(Number);
-        const [peakBytes, workers, samples, intervalMs] = values;
-        if (tag !== 'memory' || values.length !== 4 || !values.every(Number.isSafeInteger) ||
+        const [peakBytes, workers, samples, intervalMs, retainedBytes, allocatedBytes] = values;
+        if (tag !== 'memory' || ![4, 6].includes(values.length) || !values.every(Number.isSafeInteger) ||
             peakBytes <= 0 || workers < 0 || samples <= 0 || intervalMs <= 0)
             throw new Error('Invalid memory sample: ' + line);
         metric.memory = { peakBytes, workers, samples, intervalMs, limitedCoverage: samples < 3 };
+        if (retainedBytes >= 0) metric.memory.retainedBytes = retainedBytes;
+        if (allocatedBytes >= 0) metric.allocatedBytes = allocatedBytes;
     } catch (error) {
         metric.memoryError = error.message;
     }
@@ -261,12 +270,15 @@ function summarizeSpeedup(measurements, serial, parallel) {
 for (const runtime of runtimeList) {
     try {
         const { jobs, rows } = prepare(runtime);
+        console.log(runtime.tfm, jobs.length + ' measurements per pass');
         for (let i = 0; i < repetitions; i++) {
+            console.log(runtime.tfm, 'timing pass', i + 1, 'of', repetitions);
             // Alternate ordering to reduce bias from runner load and filesystem caches.
             if (i) jobs.reverse();
             for (const job of jobs) measure(job);
         }
         // Use a separate process so RSS polling does not affect timing samples.
+        console.log(runtime.tfm, 'memory measurements');
         for (const job of jobs) measureMemory(job);
         for (const row of rows) {
             if (row.sameAs) row.error = rows.find(r => r.label === row.sameAs).error;

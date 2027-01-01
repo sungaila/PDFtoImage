@@ -1,5 +1,6 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <section class="report" @ref="host">
     <header>
@@ -57,12 +58,23 @@
                     <span><b class="light red" aria-hidden="true">×</b> Failed</span>
                     <span><b class="light" aria-hidden="true">—</b> Untested</span>
                 </div>
+                <div class="plots">
+                    <section>
+                        <h2>Compatibility history</h2>
+                        <p>Each attempt uses the worst runner result. For a retried run, the chart shows the best attempt.</p>
+                        <p data-history-message>Loading compatibility history…</p>
+                        <div class="plot" data-history-plot hidden>
+                            <canvas data-history-chart role="img" aria-label="Worst runner result for each recent Canary run"></canvas>
+                        </div>
+                    </section>
+                </div>
             }
             else
             {
                 <div class="filters">
                     <label>Runner <select class="form-select" data-runner></select></label>
                     <label>Scenario <select class="form-select" data-workload></select></label>
+                    <label hidden>Resolution <select class="form-select" data-overview-dpi></select></label>
                 </div>
                 <p class="intro">Each point shows the median across comparable runs. Runner hardware can vary.</p>
                 @foreach (var source in new[] { "release", "master" })
@@ -75,10 +87,13 @@
                             <span data-period></span>
                         </div>
                         <div class="pair">
-                            @foreach (var metric in new[] { "time", "memory" })
+                            @foreach (var (metric, title) in new[]
                             {
-                                var title = metric == "time" ? "Time per job · ms" : "Sampled peak RSS per job · MiB";
-                                <div class="panel">
+                                ("time", "Time · ms"), ("memory", "Sampled peak RSS · MiB"),
+                                ("allocated", "Allocated host bytes/query"), ("retained", "Final RSS · MiB")
+                            })
+                            {
+                                <div class="panel" hidden="@(metric is "allocated" or "retained")">
                                     <h3>@title</h3>
                                     <div class="plot">
                                         <canvas data-chart="@metric" role="img" aria-label="@title"></canvas>
@@ -102,20 +117,31 @@
                 {
                     <label>Runtime <select class="form-select" data-runtime></select></label>
                     <label>Scenario <select class="form-select" data-scenario></select></label>
+                    <label hidden>Resolution <select class="form-select" data-dpi></select></label>
                 }
-                <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
+                <div class="run-links">
+                    <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
+                    <span class="share-action">
+                        <a data-share href="@($"{Kind}/run")" title="Copy the link to this run">Share</a>
+                        <span class="share-feedback" data-share-status role="status"></span>
+                    </span>
+                </div>
             </div>
+            <input class="form-control form-control-sm share-url" data-share-url type="url" aria-label="Run URL" readonly hidden />
             <div data-errors role="alert"></div>
             <p data-context></p>
             <div class="plots">
                 <section>
-                    <h2>@(Kind == "canary" ? "Version combinations" : "Time per job · ms")</h2>
+                    <h2 data-time-heading>@(Kind == "canary" ? "Version combinations" : "Time · ms")</h2>
                     <div class="plot"><canvas data-bars role="img" aria-label="Selected run comparison"></canvas></div>
                 </section>
-                <section>
-                    <h2>@(Kind == "canary" ? "Compatibility history" : "Sampled peak RSS per job · MiB")</h2>
-                    <div class="plot"><canvas data-second role="img" aria-label="@(Kind == "canary" ? "Results over time" : "Sampled peak RSS comparison")"></canvas></div>
-                </section>
+                @if (Kind == "benchmark")
+                {
+                    <section>
+                        <h2>Sampled peak RSS per job · MiB</h2>
+                        <div class="plot"><canvas data-second role="img" aria-label="Sampled peak RSS comparison"></canvas></div>
+                    </section>
+                }
             </div>
             <div class="toolbar">
                 <button type="button" class="btn btn-sm btn-outline-secondary" data-more>Load older runs</button>
@@ -148,6 +174,7 @@
 
     private ElementReference host;
     private IJSObjectReference? report;
+    private DotNetObjectReference<Report>? self;
     private string status = "Loading results…";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -156,7 +183,9 @@
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./reports.js");
-            report = await module.InvokeAsync<IJSObjectReference>("mount", host, Kind);
+            self = DotNetObjectReference.Create(this);
+            report = await module.InvokeAsync<IJSObjectReference>("mount", host, Kind, self, Navigation.Uri);
+            Navigation.LocationChanged += OnLocationChanged;
         }
         catch (JSException)
         {
@@ -165,8 +194,30 @@
         }
     }
 
+    [JSInvokable]
+    public void NavigateReport(string path, bool replace)
+    {
+        if (path == Kind || path == Kind + "/run" || path.StartsWith(Kind + "/run?", StringComparison.Ordinal))
+            Navigation.NavigateTo(path, replace: replace);
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        var path = Navigation.ToBaseRelativePath(args.Location).Split('?', '#')[0];
+        if (report == null || (path != Kind && path != Kind + "/run"))
+            return;
+        try
+        {
+            await report.InvokeVoidAsync("locationChanged", args.Location);
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
+        self?.Dispose();
         if (report == null) return;
         try
         {

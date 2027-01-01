@@ -14,6 +14,7 @@ internal sealed class MemorySampler : IDisposable
     private readonly bool includeWorkers;
     private Exception? error;
     private long peakBytes;
+    public long LastBytes { get; private set; }
     private int peakWorkers;
     private int samples;
 
@@ -75,6 +76,7 @@ internal sealed class MemorySampler : IDisposable
                 catch (InvalidOperationException) { }
             }
         }
+        LastBytes = bytes;
         peakBytes = Math.Max(peakBytes, bytes);
         peakWorkers = Math.Max(peakWorkers, workers);
         samples++;

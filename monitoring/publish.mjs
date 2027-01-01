@@ -8,6 +8,8 @@ if (kind !== 'canary' && kind !== 'benchmark') throw new Error('Unknown monitori
 if (mode !== undefined && mode !== 'init') throw new Error('Expected only the optional init mode');
 const directory = 'history';
 const canary = kind === 'canary';
+const comparison = process.env.MONITOR_PUBLICATION === 'comparison';
+if (canary && comparison) throw new Error('Comparison publication requires Benchmark');
 const statuses = new Set(['green', 'yellow', 'red']);
 const colors = { green: '#167545', yellow: '#956200', red: '#b52830', waiting: '#526275' };
 
@@ -151,11 +153,13 @@ if (mode === 'init') {
         // A retry of an older run belongs in history but must not replace live state.
         const position = index.runs.findIndex(entry => newerThan(id, entry.id));
         const offset = position < 0 ? index.runs.length : position;
-        const current = offset === 0;
+        const latestRegular = index.runs.find(entry => entry.type !== 'comparison');
+        const current = !comparison && (!latestRegular || newerThan(id, latestRegular.id));
         const liveIndex = current ? index : null;
         const { status, label } = canary ? updateCanary(reports, current) : updateBenchmark(reports, liveIndex, id);
         const date = new Date().toISOString();
         run = { id, date, status, sha: process.env.GITHUB_SHA };
+        if (comparison) run.type = 'comparison';
         mkdirSync(join(directory, 'runs'), { recursive: true });
         write('runs/' + id + '.json', { ...run, kind, reports });
         index.runs.splice(offset, 0, run);

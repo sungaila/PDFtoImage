@@ -35,12 +35,18 @@
                 <div class="app-titlebar"></div>
             </div>
 
-            <main aria-busy="true" aria-label="Loading PDFtoImage">
-                <img src="icon.svg" class="loading-icon" alt="" />
-                <svg class="loading-progress" aria-hidden="true">
-                    <circle r="40%" cx="50%" cy="50%" />
-                    <circle r="40%" cx="50%" cy="50%" />
-                </svg>
+            <main id="startup" aria-busy="true" aria-label="Loading PDFtoImage">
+                <div id="startup-loading">
+                    <img src="icon.svg" class="loading-icon" alt="" />
+                    <svg class="loading-progress" aria-hidden="true">
+                        <circle r="40%" cx="50%" cy="50%" />
+                        <circle r="40%" cx="50%" cy="50%" />
+                    </svg>
+                </div>
+                <div id="startup-error" class="container py-4" role="alert" hidden>
+                    <h1 class="h5">PDFtoImage could not start</h1>
+                    <p data-startup-description></p>
+                </div>
             </main>
         </div>
     </div>

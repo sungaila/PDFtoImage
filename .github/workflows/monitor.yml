@@ -20,10 +20,13 @@ on:
       publish:
         type: boolean
         default: false
+      publish_comparison:
+        type: boolean
+        default: false
 
 # Serialize discovery too, so a queued run sees the last published results.
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || inputs.publish) && format('archive-{0}', inputs.kind) || format('manual-{0}', github.run_id) }}
+  group: ${{ (github.event_name == 'schedule' || inputs.publish || inputs.publish_comparison) && format('archive-{0}', inputs.kind) || format('manual-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -40,6 +43,7 @@ jobs:
       sdks: ${{ steps.versions.outputs.sdks }}
       plan: ${{ steps.versions.outputs.plan }}
       mode: ${{ steps.versions.outputs.mode }}
+      publication: ${{ steps.versions.outputs.publication }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,6 +52,7 @@ jobs:
       - id: versions
         env:
           MONITOR_PUBLISH: ${{ inputs.publish }}
+          MONITOR_PUBLISH_COMPARISON: ${{ inputs.publish_comparison }}
           MONITOR_PDFIUM: ${{ inputs.pdfium_version }}
           MONITOR_SKIA: ${{ inputs.skiasharp_version }}
           MONITOR_SOURCE: ${{ inputs.pdftoimage_ref }}
@@ -106,15 +111,15 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ needs.resolve.outputs.mode == 'archive' && format('results-{0}', matrix.os) || format('{0}-{1}-{2}-{3}', inputs.kind, github.run_id, github.run_attempt, matrix.os) }}
-          overwrite: ${{ needs.resolve.outputs.mode == 'archive' }}
+          name: ${{ needs.resolve.outputs.publication != '' && format('results-{0}', matrix.os) || format('{0}-{1}-{2}-{3}', inputs.kind, github.run_id, github.run_attempt, matrix.os) }}
+          overwrite: ${{ needs.resolve.outputs.publication != '' }}
           path: monitoring/obj/${{ inputs.kind }}/*.json
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: [resolve, measure]
-    if: always() && !cancelled() && needs.resolve.outputs.mode == 'archive' && github.ref == 'refs/heads/master'
+    if: always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.publication != '' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-slim
     permissions:
       contents: write
@@ -133,6 +138,8 @@ jobs:
           merge-multiple: true
           path: reports
       - id: archive
+        env:
+          MONITOR_PUBLICATION: ${{ needs.resolve.outputs.publication }}
         run: node monitoring/publish.mjs "$MONITOR_KIND"
       - name: Publish results and README graphic
         working-directory: history

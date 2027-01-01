@@ -66,7 +66,8 @@ test('Benchmark resolves matching defaults and aggregates time and RSS independe
     const { add, read, directory, index } = archive(t, 'benchmark');
     for (let i = 1; i <= 14; i++) add(benchmark(i));
     const last = benchmark(15);
-    last.rows[0].measurements.jpeg.memory = { peakBytes: null };
+    last.rows[0].measurements.jpeg.memory = { peakBytes: null, retainedBytes: 1234 };
+    last.rows[0].measurements.jpeg.allocatedBytes = 4096;
     add(last);
     index.runs.push(index.runs[0], { id: '98-1' }, { id: '99-1' });
     writeFileSync(join(directory, 'runs', '99-1.json'), '{');
@@ -76,6 +77,8 @@ test('Benchmark resolves matching defaults and aggregates time and RSS independe
     assert.equal(set.release.length, 1);
     const metric = set.release[0].measurements.jpeg;
     assert.deepEqual([metric.ms, metric.timeRuns, metric.peakBytes, metric.memoryRuns], [8, 15, 750, 14]);
+    assert.deepEqual([metric.allocatedBytes, metric.allocatedRuns, metric.retainedBytes, metric.retainedRuns],
+        [4096, 1, 1234, 1]);
 });
 
 test('Benchmark separates fixtures, runners, dependencies, commits and independent Parallel releases', t => {
@@ -102,4 +105,46 @@ test('Benchmark separates fixtures, runners, dependencies, commits and independe
     assert.equal(set.release[0].measurements.jpeg.ms, 40);
     assert.equal(set.release[0].measurements.jpeg.limitedCoverage, true);
     assert.equal(set.release[1].measurements.jpeg, undefined);
+});
+
+test('Benchmark keeps real retests and limits grouped points while deduplicating reused runner reports', t => {
+    const { add, read, index } = archive(t, 'benchmark');
+    const first = { ...benchmark(100), runId: '81', attempt: '1' };
+    add(first);
+    add(first);
+    add({ ...benchmark(200), runId: '82', attempt: '1' });
+    const comparison = benchmark(999);
+    add(comparison);
+    index.runs[0].type = 'comparison';
+    let series = read().series.find(s => s.group === 'jpeg');
+    assert.equal(series.master[0].measurements.jpeg.timeRuns, 2);
+    assert.equal(series.master[0].measurements.jpeg.ms, 150);
+    assert.equal(read().date, index.runs[1].date);
+
+    for (let i = 0; i < 51; i++) {
+        const other = benchmark(300 + i);
+        other.rows[1].sha = 'new' + i;
+        add(other);
+    }
+    series = read().series.find(s => s.group === 'jpeg');
+    assert.equal(series.master.length, 50);
+    assert.equal(index.runs.length, 55);
+});
+
+test('Benchmark shows distinct DPI series for synchronous Core on .NET Framework', t => {
+    const { add, read } = archive(t, 'benchmark');
+    const change = benchmark(10, { runtime: { tfm: 'net481' }, versions: { ...versions, Parallel: undefined } });
+    for (const dpi of [72, 600]) {
+        for (const mode of ['off', 'on']) {
+            const id = 'tiling-dpi-' + dpi + '-' + mode;
+            change.scenarios[id] = { fixture: 'pdf', version: 1, group: 'tiling-dpi', dpi, parallel: false,
+                label: 'Tiling ' + mode, groupLabel: 'Tiling by DPI', tiling: mode === 'on' };
+            for (const row of change.rows) row.measurements[id] = { ms: dpi };
+        }
+    }
+    add(change);
+    const groups = read().series.filter(s => s.group === 'tiling-dpi');
+    assert.deepEqual(groups.map(s => s.dpi), [72, 600]);
+    assert.equal(groups[1].tfm, 'net481');
+    assert.equal(groups[1].master[0].measurements['tiling-dpi-600-on'].ms, 600);
 });

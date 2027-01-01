@@ -68,19 +68,35 @@ globalThis.toggleTheme = () => {
     theme.bsTheme = theme.bsTheme === 'dark' ? 'light' : 'dark';
 };
 
-Blazor.start({
-    loadBootResource(type, name) {
-        // The SDK emits the fingerprinted dotnet.js URL in the preload link.
-        if (type === 'dotnetjs' && name === 'dotnet.js')
-            return document.querySelector('link[rel="preload"][as="script"][href^="_framework/dotnet."]').href;
-        return null;
-    }
-});
+function showStartupError(message) {
+    const startup = document.getElementById('startup');
+    if (!startup) return;
 
+    const alert = document.getElementById('startup-error');
+    alert.querySelector('[data-startup-description]').textContent = message;
+    document.getElementById('startup-loading').hidden = true;
+    startup.setAttribute('aria-busy', 'false');
+    startup.setAttribute('aria-label', 'PDFtoImage startup');
+    alert.hidden = false;
+}
+
+// Register offline support independently of the Blazor startup.
 if ('serviceWorker' in navigator) {
-    try {
-        await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
-    } catch (error) {
+    navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).catch(error => {
         console.warn('Offline conversion unavailable.', error);
-    }
+    });
+}
+
+try {
+    await Blazor.start({
+        loadBootResource(type, name) {
+            // The SDK emits the fingerprinted dotnet.js URL in the preload link.
+            if (type === 'dotnetjs' && name === 'dotnet.js')
+                return document.querySelector('link[rel="preload"][as="script"][href^="_framework/dotnet."]').href;
+            return null;
+        }
+    });
+} catch (error) {
+    console.error('PDFtoImage could not start.', error);
+    showStartupError('Reload the page and check your connection.');
 }

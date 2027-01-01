@@ -227,6 +227,38 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task OpenDocumentsCanBeConsumedInGroupedOrAlternatingOrder(bool alternating)
+        {
+            var context = TestContext!;
+            var token = context.CancellationToken;
+            await using var processor = new ParallelPdfProcessor(new ProcessorOptions
+            {
+                WorkerCount = 2,
+                MaxParallelismPerDocument = 1
+            });
+            await processor.WarmupAsync(token);
+            using var first = OpenPdf(Pdf);
+            using var second = OpenPdf(OtherPdf);
+            var options = new RenderOptions(Width: 125, Height: 155);
+            await using var a = processor.ToImagesAsync(first, [0, 1, 2], options: options, cancellationToken: token).GetAsyncEnumerator(token);
+            await using var b = processor.ToImagesAsync(second, [0, 1, 2], options: options, cancellationToken: token).GetAsyncEnumerator(token);
+            for (var i = 0; i < 6; i++)
+            {
+                var document = (alternating ? i % 2 == 0 : i < 3) ? a : b;
+                Assert.IsTrue(await document.MoveNextAsync());
+                using var image = document.Current;
+                Assert.AreEqual(125, image.Width);
+                Assert.AreEqual(155, image.Height);
+            }
+
+            var loads = processor.WorkerDocumentLoadCounts.Sum();
+            context.WriteLine($"Document loads: {loads}");
+            Assert.IsTrue(loads >= 2 && loads <= (alternating ? 6 : 2));
+        }
+
+        [TestMethod]
         public async Task StartupConnectionWithoutHelloHonorsCancellation()
         {
             var pipeName = "PDFtoImage.Tests." + Guid.NewGuid().ToString("N");

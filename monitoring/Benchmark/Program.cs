@@ -13,6 +13,11 @@ var memoryOnly = args.LastOrDefault() == "--memory";
 if (memoryOnly)
     args = args.Take(args.Length - 1).ToArray();
 var scenario = args[1];
+if (args.Length > 2 && args[2] == "--case")
+{
+    await BenchmarkCases.RunAsync(args[0], args.Skip(3).ToArray(), memoryOnly);
+    return;
+}
 var singlePageEncoding = scenario.StartsWith("encoding-async-", StringComparison.Ordinal);
 using var memory = memoryOnly ? new MemorySampler(singlePageEncoding || scenario is "cold" or "warm" or
     "sizes-parallel" or "render-async-cold" or "render-async-warm") : null;

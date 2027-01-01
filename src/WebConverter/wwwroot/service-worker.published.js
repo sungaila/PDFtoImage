@@ -28,7 +28,7 @@ self.addEventListener('message', event => {
 const cacheNamePrefix = `pdftoimage-${self.registration.scope}-`;
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
 const reportCacheName = 'pdftoimage-reports-' + self.registration.scope;
-const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2?$/, /\.svg$/, /\.png$/, /\.webp$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.ttf$/, /\.webmanifest$/];
+const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.m?js$/, /\.json$/, /\.css$/, /\.woff2?$/, /\.svg$/, /\.png$/, /\.webp$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.ttf$/, /\.webmanifest$/];
 const offlineAssetsExclude = [/^service-worker\.js$/, /^screenshots\//];
 
 const baseUrl = new URL(self.registration.scope);

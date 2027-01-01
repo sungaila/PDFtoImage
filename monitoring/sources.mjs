@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execute } from './common.mjs';
 
@@ -14,7 +14,9 @@ export function sourceRoot(sha, full = true) {
     if (spawnSync('git', ['cat-file', '-e', sha + '^{commit}'], { stdio: 'ignore' }).status !== 0)
         execute('git', ['fetch', '--depth=1', '--no-tags', 'origin', sha]);
 
-    const root = mkdtempSync(resolve('monitoring/obj/source-' + sha.slice(0, 8) + '-'));
+    const scratch = resolve('monitoring/obj');
+    mkdirSync(scratch, { recursive: true });
+    const root = mkdtempSync(join(scratch, 'source-' + sha.slice(0, 8) + '-'));
     const archive = join(root, 'libraries.tar');
     try {
         const paths = full ? [] : ['--', 'src/PDFtoImage', 'src/Parallel', 'src/Directory.Packages.props'];
