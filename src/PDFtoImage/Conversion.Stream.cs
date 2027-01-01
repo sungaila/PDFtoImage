@@ -33,9 +33,8 @@ namespace PDFtoImage
             if (pdfStream == null)
                 throw new ArgumentNullException(nameof(pdfStream));
 
-            using var pdfDocument = PdfDocument.Load(pdfStream, password, !leaveOpen);
-
-            return pdfDocument.PageSizes.Count;
+            using var file = new PdfFile(pdfStream, password, !leaveOpen);
+            return file.GetPageCount();
         }
 
         /// <summary>
@@ -50,9 +49,13 @@ namespace PDFtoImage
             if (pdfStream == null)
                 throw new ArgumentNullException(nameof(pdfStream));
 
-            using var pdfDocument = PdfDocument.Load(pdfStream, password, !leaveOpen);
+            // Populate the detached snapshot without also allocating a page-size cache.
+            using var file = new PdfFile(pdfStream, password, !leaveOpen);
+            var sizes = new SizeF[file.GetPageCount()];
+            for (var i = 0; i < sizes.Length; i++)
+                sizes[i] = file.GetPDFDocInfo(i);
 
-            return pdfDocument.PageSizes.ToList().AsReadOnly();
+            return Array.AsReadOnly(sizes);
         }
 
         /// <summary>
@@ -198,15 +201,14 @@ namespace PDFtoImage
             if (pdfStream == null)
                 throw new ArgumentNullException(nameof(pdfStream));
 
-            using var pdfDocument = PdfDocument.Load(pdfStream, password, !leaveOpen);
-
-            var pageCount = pdfDocument.PageSizes.Count;
+            using var file = new PdfFile(pdfStream, password, !leaveOpen);
+            var pageCount = file.GetPageCount();
             var offset = page.GetOffset(pageCount);
 
             if (offset < 0 || offset >= pageCount)
                 throw new ArgumentOutOfRangeException(nameof(page), $"The page number must be between 0 and {pageCount - 1}. The PDF has {pageCount} pages in total.");
 
-            return pdfDocument.PageSizes[offset];
+            return file.GetPDFDocInfo(offset);
         }
 
         /// <summary>
@@ -234,7 +236,10 @@ namespace PDFtoImage
                 if (offset < 0 || offset >= pageCount)
                     throw new ArgumentOutOfRangeException(nameof(page), $"The page number must be between 0 and {pageCount - 1}. The PDF has {pageCount} pages in total.");
 
-                bitmap = ToImagesImpl(pdfDocument, options, [offset]).First();
+                if (options == default)
+                    options = new();
+
+                bitmap = RenderImpl(pdfDocument, offset, PdfDocument.GetRenderFlags(options), options, CancellationToken.None);
                 return bitmap;
             }
             catch

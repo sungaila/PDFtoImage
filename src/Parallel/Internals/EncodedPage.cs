@@ -6,19 +6,23 @@ using System.Threading.Tasks;
 
 namespace PDFtoImage.Parallel.Internals
 {
-    internal sealed class EncodedPage(ReadOnlyMemory<byte> bytes, TemporaryImageFile? file, long length, long pixels) : IDisposable
+    internal sealed class EncodedPage(ReadOnlyMemory<byte> bytes, TemporaryImageFile? file, long length, long pixels, byte[]? rentedBuffer = null) : IDisposable
     {
+        private byte[]? _rentedBuffer = rentedBuffer;
+        private ReadOnlyMemory<byte> _bytes = bytes;
+        private bool _disposed;
         internal long Length { get; } = length;
 
         internal long Pixels { get; } = pixels;
 
         internal async Task CopyToAsync(Stream destination, CancellationToken cancellationToken)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             cancellationToken.ThrowIfCancellationRequested();
 
             if (file == null)
             {
-                await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                await destination.WriteAsync(_bytes, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 return;
@@ -55,7 +59,15 @@ namespace PDFtoImage.Parallel.Internals
             }
         }
 
-        public void Dispose() => file?.Dispose();
+        public void Dispose()
+        {
+            _disposed = true;
+            _bytes = default;
+            var buffer = Interlocked.Exchange(ref _rentedBuffer, null);
+            if (buffer != null)
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            file?.Dispose();
+        }
     }
 
     internal sealed class TemporaryImageFile(string path, FileStream stream) : IDisposable

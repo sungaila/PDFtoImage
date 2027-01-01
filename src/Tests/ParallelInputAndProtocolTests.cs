@@ -134,6 +134,42 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        [DataRow(true, false)]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        public async Task InputSnapshotContainsOnlyTheReadBytes(bool seekable, bool exactLimit)
+        {
+            using var input = new ChunkedInputStream(seekable);
+            var limit = exactLimit ? Pdf.Length : Pdf.Length + 100;
+
+            using var request = await PdfInputReader.ReadAsync(input, limit, TestContext!.CancellationToken);
+
+            Assert.IsTrue(request.Bytes.Span.SequenceEqual(Pdf));
+            Assert.AreEqual(Pdf.Length + 3L, input.Position);
+            request.Dispose();
+            Assert.IsTrue(request.Bytes.IsEmpty);
+        }
+
+        [TestMethod]
+        public async Task UnknownLengthInputCanGrowAcrossMultipleBuffers()
+        {
+            var data = new byte[512 * 1024 + 123];
+            new Random(42).NextBytes(data);
+            using var input = new UnknownLengthStream(data);
+            using var request = await PdfInputReader.ReadAsync(input, int.MaxValue, TestContext!.CancellationToken);
+
+            var expected = (byte[])data.Clone();
+            data[0] ^= 0xff;
+            Assert.IsTrue(request.Bytes.Span.SequenceEqual(expected));
+        }
+
+        private sealed class UnknownLengthStream(byte[] data) : MemoryStream(data, writable: false)
+        {
+            public override bool CanSeek => false;
+            public override long Length => throw new NotSupportedException();
+        }
+
+        [TestMethod]
         public async Task NonSeekablePdfLimitIsEnforcedWhileBuffering()
         {
             using var input = new ChunkedInputStream(seekable: false);
@@ -424,7 +460,7 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
-        public void RenderOptionsRoundTripUsesSourceGeneratedJson()
+        public void RenderOptionsRoundTripPreservesAllFields()
         {
             var expected = new RenderOptions(
                 Dpi: 144,
@@ -441,13 +477,90 @@ namespace PDFtoImage.Tests
                 DpiRelativeToBounds: true,
                 Grayscale: true);
 
-            var message = WorkerProtocol.CreateMessage(writer => WorkerProtocol.WriteRenderOptions(writer, expected));
-            using var reader = WorkerProtocol.CreateReader(message);
+            foreach (var options in new[] { expected, default, new RenderOptions(),
+                new RenderOptions(Height: 123, BackgroundColor: new SKColor(0)) })
+            {
+                var message = WorkerProtocol.CreateMessage(writer => WorkerProtocol.WriteRenderOptions(writer, options));
+                using var reader = WorkerProtocol.CreateReader(message);
 
-            var actual = WorkerProtocol.ReadRenderOptions(reader);
+                Assert.AreEqual(options, WorkerProtocol.ReadRenderOptions(reader));
+                Assert.AreEqual(reader.BaseStream.Length, reader.BaseStream.Position);
+            }
+        }
 
-            Assert.AreEqual(expected, actual);
-            Assert.AreEqual(reader.BaseStream.Length, reader.BaseStream.Position);
+        [TestMethod]
+        public void WorkerPixelBufferIsBoundedAndFreedOnErrorOrUnload()
+        {
+            using var document = new WorkerDocument(new MemoryStream(Pdf, writable: false), null);
+            var first = document.RentPixels(4096);
+            document.ReleasePixels(first, completed: true);
+            var smaller = document.RentPixels(2048);
+            Assert.AreEqual(first, smaller);
+            Assert.AreEqual(4096, document.RetainedPixelBytes);
+            document.ReleasePixels(smaller, completed: true);
+
+            var large = document.RentPixels(WorkerDocument.MaximumRetainedPixelBytes + 1);
+            Assert.AreEqual(0, document.RetainedPixelBytes);
+            document.ReleasePixels(large, completed: true);
+
+            WorkerBitmapRenderer.Render(Stream.Null, document, 0, new RenderOptions(Width: 100, Height: 100), null, static () => { });
+            Assert.AreEqual(100 * 100 * 4, document.RetainedPixelBytes);
+            Assert.ThrowsExactly<IOException>(() =>
+                WorkerBitmapRenderer.Render(Stream.Null, document, 0, new RenderOptions(Width: 80, Height: 80), null,
+                    static () => throw new IOException("Response interrupted.")));
+            Assert.AreEqual(0, document.RetainedPixelBytes);
+
+            WorkerBitmapRenderer.Encode(Stream.Null, document, 0, new RenderOptions(Width: 100, Height: 100), null,
+                ImageEncodingFormat.Png, 100, static () => { });
+            Assert.AreEqual(100 * 100 * 4, document.RetainedPixelBytes);
+            document.Dispose();
+            Assert.AreEqual(0, document.RetainedPixelBytes);
+        }
+
+        [TestMethod]
+        public async Task ReusedWorkerPixelsAreFullyInitializedWhenRenderOptionsChange()
+        {
+            using var document = new WorkerDocument(new MemoryStream(Pdf, writable: false), null);
+            var options = new RenderOptions(Width: 4103, Height: 33, UseTiling: true, BackgroundColor: new SKColor(0x7F204080));
+            WorkerBitmapRenderer.Render(Stream.Null, document, 0, new RenderOptions(Width: 4200, Height: 100), null, static () => { });
+            var retained = document.RetainedPixelBytes;
+            using var pipe = new MemoryStream();
+            WorkerBitmapRenderer.Render(pipe, document, 0, options, null, static () => { });
+            Assert.AreEqual(retained, document.RetainedPixelBytes);
+            pipe.Position = 0;
+            using var image = await WorkerProtocol.ReadIpcBitmapAsync(pipe, default, TestContext!.CancellationToken);
+            using var expected = global::PDFtoImage.Conversion.ToImage(Pdf, options: options);
+            AssertBitmapsEqual(expected, image);
+        }
+
+        [TestMethod]
+        public async Task PooledEncodedResponseWritesOnlyItsPayload()
+        {
+            var payload = new byte[128 * 1024 + 17];
+            new Random(17).NextBytes(payload);
+            using var worker = WithResponse([.. WorkerProtocol.CreateEncodedImageHeader(1, payload.Length, ipc: true), .. payload]);
+            using var image = await worker.EncodePageAsync(0, default, ImageEncodingFormat.Png, 100, ProcessorTransferMode.Ipc,
+                Path.GetTempPath(), TestContext!.CancellationToken);
+            using var destination = new MemoryStream();
+            await image.CopyToAsync(destination, TestContext.CancellationToken);
+            Assert.AreSequenceEqual(payload, destination.ToArray());
+            image.Dispose();
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => image.CopyToAsync(destination, TestContext.CancellationToken));
+            Assert.IsTrue(worker.IsReusable);
+        }
+
+        [TestMethod]
+        public async Task TruncatedPooledEncodedResponseIsRejected()
+        {
+            using var stream = new MemoryStream();
+            var length = 128 * 1024 + 17;
+            var header = WorkerProtocol.CreateEncodedImageHeader(1, length, ipc: true);
+            stream.Write(BitConverter.GetBytes(header.Length + length));
+            stream.Write(header);
+            stream.WriteByte(0xAB);
+            stream.Position = 0;
+            await Assert.ThrowsExactlyAsync<EndOfStreamException>(() =>
+                WorkerProtocol.ReadEncodedImageAsync(stream, true, TestContext!.CancellationToken));
         }
 
         [TestMethod]

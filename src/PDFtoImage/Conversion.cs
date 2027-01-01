@@ -32,7 +32,19 @@ namespace PDFtoImage
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var result = new List<int>();
+            if (pages is int[] array)
+                return (int[])array.Clone();
+            if (pages is List<int> list)
+                return list.ToArray();
+
+            // Preserve cancellation checks while enumerating other collections,
+            // but avoid repeated growth when their count is already available.
+#if NET6_0_OR_GREATER
+            var capacity = pages.TryGetNonEnumeratedCount(out var count) ? count : 0;
+#else
+            var capacity = pages is ICollection<int> collection ? collection.Count : 0;
+#endif
+            var result = new List<int>(capacity);
             using var iterator = pages.GetEnumerator();
 
             while (!cancellationToken.IsCancellationRequested && iterator.MoveNext())
@@ -43,7 +55,7 @@ namespace PDFtoImage
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            return [.. result];
+            return result.ToArray();
         }
 
         internal static IEnumerable<SKBitmap> ToImagesImpl(Stream pdfStream, bool leaveOpen, string? password, RenderOptions options, IEnumerable<int>? pages)
@@ -65,12 +77,13 @@ namespace PDFtoImage
             if (options == default)
                 options = new();
 
+            var renderFlags = PdfDocument.GetRenderFlags(options);
             pages ??= Enumerable.Range(0, pdfDocument.PageSizes.Count);
 
             foreach (var page in pages)
             {
                 // Internals.PdfDocument -> Image
-                yield return RenderImpl(pdfDocument, page, PdfDocument.GetRenderFlags(options), options, CancellationToken.None);
+                yield return RenderImpl(pdfDocument, page, renderFlags, options, CancellationToken.None);
             }
         }
 
@@ -100,6 +113,7 @@ namespace PDFtoImage
             if (options == default)
                 options = new();
 
+            var renderFlags = PdfDocument.GetRenderFlags(options);
             pages ??= Enumerable.Range(0, pdfDocument.PageSizes.Count);
 
             foreach (var page in pages)
@@ -107,7 +121,7 @@ namespace PDFtoImage
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Internals.PdfDocument -> Image
-                yield return await Task.Run(() => RenderImpl(pdfDocument, page, PdfDocument.GetRenderFlags(options), options, cancellationToken), cancellationToken).ConfigureAwait(false);
+                yield return await Task.Run(() => RenderImpl(pdfDocument, page, renderFlags, options, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
         }
 #endif

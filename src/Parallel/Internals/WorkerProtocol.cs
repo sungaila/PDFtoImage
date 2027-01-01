@@ -1,11 +1,9 @@
 using SkiaSharp;
 using System;
 using System.Buffers;
+using System.Drawing;
 using System.IO;
-using System.IO.MemoryMappedFiles;
-using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -39,11 +37,13 @@ namespace PDFtoImage.Parallel.Internals
 
     internal static class WorkerProtocol
     {
-        internal const int Version = 3;
+        internal const int Version = 4;
 
         internal const int MaximumMessageLength = 1024 * 1024 * 1024;
         private const int BitmapMetadataSize = 6 * sizeof(int);
+        private const int TransferChunkSize = 1024 * 1024;
         internal const int MaximumControlMessageLength = 1024 * 1024;
+        private static readonly int DefaultHeaderLength = CreateLoadDocumentHeader(null, 0, Guid.Empty).Length;
 
         internal static byte[] CreateLoadDocumentHeader(string? password, int pdfLength, Guid requestId, ConversionLimits limits = default) =>
             CreateMessage(writer =>
@@ -57,7 +57,7 @@ namespace PDFtoImage.Parallel.Internals
 
         internal static int GetMaximumPdfLength(string? password)
         {
-            var headerLength = CreateLoadDocumentHeader(password, 0, Guid.Empty).Length;
+            var headerLength = password == null ? DefaultHeaderLength : CreateLoadDocumentHeader(password, 0, Guid.Empty).Length;
 
             if (headerLength >= MaximumMessageLength)
                 throw new InvalidDataException("The PDF password and protocol metadata exceed the IPC message limit.");
@@ -85,13 +85,19 @@ namespace PDFtoImage.Parallel.Internals
             if ((long)message.Length + suffix.Length > MaximumMessageLength)
                 throw new InvalidDataException("The IPC message is too large.");
 
-            var header = BitConverter.GetBytes(message.Length + suffix.Length);
+            Span<byte> header = stackalloc byte[sizeof(int)];
+            BitConverter.TryWriteBytes(header, message.Length + suffix.Length);
 
             stream.Write(header);
             stream.Write(message);
 
-            if (!suffix.IsEmpty)
-                stream.Write(suffix);
+            // Bound individual pipe operations even for very large native buffers.
+            while (!suffix.IsEmpty)
+            {
+                var chunk = suffix[..Math.Min(suffix.Length, TransferChunkSize)];
+                stream.Write(chunk);
+                suffix = suffix[chunk.Length..];
+            }
 
             stream.Flush();
         }
@@ -117,20 +123,20 @@ namespace PDFtoImage.Parallel.Internals
 
         internal static byte[]? ReadMessage(Stream stream)
         {
-            var header = new byte[sizeof(int)];
-            var firstRead = stream.Read(header, 0, header.Length);
+            Span<byte> header = stackalloc byte[sizeof(int)];
+            var firstRead = stream.Read(header);
 
             if (firstRead == 0)
                 return null;
 
-            stream.ReadExactly(header.AsSpan(firstRead));
+            stream.ReadExactly(header[firstRead..]);
 
-            var messageLength = BitConverter.ToInt32(header, 0);
+            var messageLength = BitConverter.ToInt32(header);
 
             if (messageLength <= 0 || messageLength > MaximumMessageLength)
                 throw new InvalidDataException("The IPC message has an invalid length.");
 
-            var message = new byte[messageLength];
+            var message = GC.AllocateUninitializedArray<byte>(messageLength);
 
             stream.ReadExactly(message);
 
@@ -150,7 +156,7 @@ namespace PDFtoImage.Parallel.Internals
             if (length > maximumLength)
                 throw new InvalidDataException("The IPC message is too large for this response.");
 
-            var message = new byte[length];
+            var message = GC.AllocateUninitializedArray<byte>(length);
 
             await stream.ReadExactlyAsync(message, cancellationToken).ConfigureAwait(false);
 
@@ -212,7 +218,7 @@ namespace PDFtoImage.Parallel.Internals
             return (metadata, length - 1 - metadataSize);
         }
 
-        internal static async Task<(ReadOnlyMemory<byte> Bytes, long Length, long Pixels)> ReadEncodedImageAsync(
+        internal static async Task<(ReadOnlyMemory<byte> Bytes, long Length, long Pixels, byte[]? RentedBuffer)> ReadEncodedImageAsync(
             Stream stream, bool ipc, CancellationToken cancellationToken)
         {
             var (metadata, payloadLength) = await ReadImageHeaderAsync(stream, 2 * sizeof(long), cancellationToken).ConfigureAwait(false);
@@ -224,13 +230,26 @@ namespace PDFtoImage.Parallel.Internals
                 throw new InvalidDataException("The worker returned invalid encoded image metadata.");
 
             if (!ipc)
-                return (default, length, pixels);
+                return (default, length, pixels, null);
 
-            var bytes = new byte[payloadLength];
+            // Avoid repeated large-object allocations for common encoded image sizes.
+            // Small images need no pool management and unusually large images are
+            // not retained by the shared pool.
+            var pooled = payloadLength is >= 128 * 1024 and <= 16 * 1024 * 1024;
+            var bytes = pooled ? ArrayPool<byte>.Shared.Rent(payloadLength) : GC.AllocateUninitializedArray<byte>(payloadLength);
 
-            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-
-            return (bytes, length, pixels);
+            try
+            {
+                var payload = bytes.AsMemory(0, payloadLength);
+                await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
+                return (payload, length, pixels, pooled ? bytes : null);
+            }
+            catch
+            {
+                if (pooled)
+                    ArrayPool<byte>.Shared.Return(bytes, clearArray: true);
+                throw;
+            }
         }
 
         internal static async Task<SKBitmap> ReadIpcBitmapAsync(Stream stream, ConversionLimits limits, CancellationToken cancellationToken)
@@ -240,23 +259,18 @@ namespace PDFtoImage.Parallel.Internals
             var (width, height, rowBytes, byteCount) = ReadBitmapMetadata(metadataReader, payloadLength, limits);
 
             var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            byte[]? buffer = null;
 
             try
             {
                 ValidateBitmapAllocation(bitmap, rowBytes, byteCount);
 
-                var pixels = bitmap.GetPixels();
-
-                buffer = ArrayPool<byte>.Shared.Rent(Math.Min(byteCount, 64 * 1024));
-
-                for (var offset = 0; offset < byteCount;)
+                using var pixels = new BitmapMemory(bitmap);
+                var remaining = pixels.Memory;
+                while (!remaining.IsEmpty)
                 {
-                    var count = Math.Min(buffer.Length, byteCount - offset);
-
-                    await stream.ReadExactlyAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
-                    Marshal.Copy(buffer, 0, IntPtr.Add(pixels, offset), count);
-                    offset += count;
+                    var chunk = remaining[..Math.Min(remaining.Length, TransferChunkSize)];
+                    await stream.ReadExactlyAsync(chunk, cancellationToken).ConfigureAwait(false);
+                    remaining = remaining[chunk.Length..];
                 }
 
                 return bitmap;
@@ -266,11 +280,25 @@ namespace PDFtoImage.Parallel.Internals
                 bitmap.Dispose();
                 throw;
             }
-            finally
+        }
+
+        // SKBitmap owns stable native memory. Keep the owner alive until the pipe
+        // read (including cancellation) has finished, then transfer it to the caller.
+        private sealed class BitmapMemory(SKBitmap bitmap) : MemoryManager<byte>
+        {
+            public override Span<byte> GetSpan() => bitmap.GetPixelSpan();
+
+            public override unsafe MemoryHandle Pin(int elementIndex = 0)
             {
-                if (buffer != null)
-                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                if ((uint)elementIndex > (uint)bitmap.ByteCount)
+                    throw new ArgumentOutOfRangeException(nameof(elementIndex));
+
+                return new MemoryHandle((byte*)bitmap.GetPixels() + elementIndex, pinnable: this);
             }
+
+            public override void Unpin() { }
+
+            protected override void Dispose(bool disposing) { }
         }
 
         internal static BinaryReader CreateReader(byte[] message)
@@ -291,20 +319,52 @@ namespace PDFtoImage.Parallel.Internals
             return reader.ReadBoolean() ? reader.ReadString() : null;
         }
 
-        internal static void WriteRenderOptions(BinaryWriter writer, RenderOptions options) =>
-            JsonSerializer.Serialize(writer.BaseStream, options, WorkerJsonSerializerContext.Default.RenderOptions);
-
-        internal static RenderOptions ReadRenderOptions(BinaryReader reader)
+        // Both ends negotiate the protocol version before the first request.
+        // Keep nullable values distinct from zero, including transparent black.
+        internal static void WriteRenderOptions(BinaryWriter writer, RenderOptions options)
         {
-            try
+            writer.Write(options.Dpi);
+            writer.Write(options.Width.HasValue);
+            if (options.Width is int width)
+                writer.Write(width);
+            writer.Write(options.Height.HasValue);
+            if (options.Height is int height)
+                writer.Write(height);
+            writer.Write(options.WithAnnotations);
+            writer.Write(options.WithFormFill);
+            writer.Write(options.WithAspectRatio);
+            writer.Write((int)options.Rotation);
+            writer.Write((int)options.AntiAliasing);
+            writer.Write(options.BackgroundColor.HasValue);
+            if (options.BackgroundColor is SKColor color)
+                writer.Write((uint)color);
+            writer.Write(options.Bounds.HasValue);
+            if (options.Bounds is RectangleF bounds)
             {
-                return JsonSerializer.Deserialize(reader.BaseStream, WorkerJsonSerializerContext.Default.RenderOptions);
+                writer.Write(bounds.X);
+                writer.Write(bounds.Y);
+                writer.Write(bounds.Width);
+                writer.Write(bounds.Height);
             }
-            catch (JsonException exception)
-            {
-                throw new InvalidDataException("The render options payload is invalid.", exception);
-            }
+            writer.Write(options.UseTiling);
+            writer.Write(options.DpiRelativeToBounds);
+            writer.Write(options.Grayscale);
         }
+
+        internal static RenderOptions ReadRenderOptions(BinaryReader reader) => new(
+            Dpi: reader.ReadInt32(),
+            Width: reader.ReadBoolean() ? reader.ReadInt32() : null,
+            Height: reader.ReadBoolean() ? reader.ReadInt32() : null,
+            WithAnnotations: reader.ReadBoolean(),
+            WithFormFill: reader.ReadBoolean(),
+            WithAspectRatio: reader.ReadBoolean(),
+            Rotation: (PdfRotation)reader.ReadInt32(),
+            AntiAliasing: (PdfAntiAliasing)reader.ReadInt32(),
+            BackgroundColor: reader.ReadBoolean() ? new SKColor(reader.ReadUInt32()) : null,
+            Bounds: reader.ReadBoolean() ? new RectangleF(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()) : null,
+            UseTiling: reader.ReadBoolean(),
+            DpiRelativeToBounds: reader.ReadBoolean(),
+            Grayscale: reader.ReadBoolean());
 
         internal static byte[] CreateEncodedImageHeader(long pixels, long length, bool ipc)
         {
@@ -330,36 +390,14 @@ namespace PDFtoImage.Parallel.Internals
                 throw ConversionLimits.Exceeded("bitmap bytes in an IPC response", MaximumMessageLength - 1 - BitmapMetadataSize);
         }
 
-        internal static void WriteBitmapResponse(Stream stream, IntPtr pixels, int width, int height, int rowBytes)
+        internal static unsafe void WriteBitmapResponse(Stream stream, IntPtr pixels, int width, int height, int rowBytes)
         {
             var byteCount = checked(rowBytes * height);
-
             ValidateIpcBitmapLength(byteCount);
 
+            // The worker owns these pixels until this synchronous write completes.
             var metadata = CreateBitmapMetadata(width, height, rowBytes, byteCount);
-
-            stream.Write(BitConverter.GetBytes(metadata.Length + byteCount));
-            stream.Write(metadata);
-
-            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-
-            try
-            {
-                for (var offset = 0; offset < byteCount;)
-                {
-                    var count = Math.Min(buffer.Length, byteCount - offset);
-
-                    Marshal.Copy(IntPtr.Add(pixels, offset), buffer, 0, count);
-                    stream.Write(buffer, 0, count);
-                    offset += count;
-                }
-
-                stream.Flush();
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-            }
+            WriteMessage(stream, metadata, new ReadOnlySpan<byte>((void*)pixels, byteCount));
         }
 
         internal static void WriteMappedBitmapMetadataResponse(Stream stream, int width, int height, int rowBytes, int byteCount) =>
@@ -382,11 +420,17 @@ namespace PDFtoImage.Parallel.Internals
             {
                 ValidateBitmapAllocation(bitmap, rowBytes, byteCount);
 
-                using var mapping = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
-                using var view = mapping.CreateViewAccessor(0, byteCount, MemoryMappedFileAccess.Read);
-                using var pixels = new UnmanagedMemoryStream(view.SafeMemoryMappedViewHandle, view.PointerOffset, byteCount, FileAccess.Read);
+                // The worker has closed its writable mapping. Read the file into
+                // the final bitmap without creating a second view.
+                var remaining = bitmap.GetPixelSpan();
+                while (!remaining.IsEmpty)
+                {
+                    var read = RandomAccess.Read(file.SafeFileHandle, remaining, byteCount - remaining.Length);
+                    if (read == 0)
+                        throw new EndOfStreamException();
 
-                pixels.ReadExactly(bitmap.GetPixelSpan());
+                    remaining = remaining[read..];
+                }
 
                 return bitmap;
             }

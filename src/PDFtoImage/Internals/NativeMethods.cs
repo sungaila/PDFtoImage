@@ -182,6 +182,15 @@ namespace PDFtoImage.Internals
             }
         }
 
+        public static bool Avail_MayBeLinearized(IntPtr avail)
+        {
+            lock (LockString)
+            {
+                // Only skip the hint-table pass for a definite PDF_NOT_LINEARIZED.
+                return Imports.FPDFAvail_IsLinearized(avail) != 0;
+            }
+        }
+
         public static FPDF_AVAILABILITY Avail_IsPageAvail(IntPtr avail, int page_index)
         {
             lock (LockString)
@@ -230,22 +239,6 @@ namespace PDFtoImage.Internals
             lock (LockString)
             {
                 Imports.FORM_OnAfterLoadPage(page, _form);
-            }
-        }
-
-        public static double GetPageWidth(IntPtr page)
-        {
-            lock (LockString)
-            {
-                return Imports.FPDF_GetPageWidth(page);
-            }
-        }
-
-        public static double GetPageHeight(IntPtr page)
-        {
-            lock (LockString)
-            {
-                return Imports.FPDF_GetPageHeight(page);
             }
         }
 

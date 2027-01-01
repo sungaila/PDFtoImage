@@ -12,7 +12,10 @@ namespace PDFtoImage.Internals
     {
         private readonly PdfFile _file;
 
-        private readonly SizeF?[] _measured;
+        // A count or single-page request should not reserve space for every page.
+        private int _firstIndex = -1;
+        private SizeF _firstSize;
+        private SizeF?[]? _measured;
 
 #if NET9_0_OR_GREATER
         private readonly System.Threading.Lock _syncRoot = new();
@@ -27,16 +30,16 @@ namespace PDFtoImage.Internals
             if (count < 0)
                 throw new ArgumentOutOfRangeException(nameof(count));
 
-            _measured = new SizeF?[count];
+            Count = count;
         }
 
-        public int Count => _measured.Length;
+        public int Count { get; }
 
         public SizeF this[int index]
         {
             get
             {
-                if (index < 0 || index >= _measured.Length)
+                if (index < 0 || index >= Count)
                     throw new ArgumentOutOfRangeException(nameof(index));
 
                 // SizeF? is a multi-field value type, so reads and writes to the cache are not
@@ -44,6 +47,17 @@ namespace PDFtoImage.Internals
                 // deterministic; PDFium calls are serialized globally anyway.
                 lock (_syncRoot)
                 {
+                    if (index == _firstIndex)
+                        return _firstSize;
+
+                    if (_firstIndex == -1)
+                    {
+                        _firstSize = _file.GetPDFDocInfo(index);
+                        _firstIndex = index;
+                        return _firstSize;
+                    }
+
+                    _measured ??= new SizeF?[Count];
                     var measured = _measured[index];
                     if (measured.HasValue)
                         return measured.Value;
@@ -57,7 +71,7 @@ namespace PDFtoImage.Internals
 
         public IEnumerator<SizeF> GetEnumerator()
         {
-            for (int i = 0; i < _measured.Length; i++)
+            for (int i = 0; i < Count; i++)
             {
                 yield return this[i];
             }

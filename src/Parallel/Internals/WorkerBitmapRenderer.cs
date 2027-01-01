@@ -2,7 +2,6 @@ using SkiaSharp;
 using System;
 using System.IO;
 using System.IO.MemoryMappedFiles;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
 namespace PDFtoImage.Parallel.Internals
@@ -22,15 +21,17 @@ namespace PDFtoImage.Parallel.Internals
             }
 
             var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: true);
+            var completed = false;
 
             try
             {
                 beginResponse();
                 WorkerProtocol.WriteBitmapResponse(pipe, pixels, width, height, stride);
+                completed = true;
             }
             finally
             {
-                Marshal.FreeHGlobal(pixels);
+                document.ReleasePixels(pixels, completed);
             }
         }
 
@@ -46,6 +47,7 @@ namespace PDFtoImage.Parallel.Internals
             };
 
             var (pixels, width, height, stride) = RenderToBuffer(document, page, options, ipcBitmap: false);
+            var completed = false;
 
             try
             {
@@ -58,6 +60,7 @@ namespace PDFtoImage.Parallel.Internals
                 {
                     beginResponse();
                     WorkerProtocol.WriteMessage(pipe, header, data.AsSpan());
+                    completed = true;
 
                     return;
                 }
@@ -76,10 +79,11 @@ namespace PDFtoImage.Parallel.Internals
 
                 beginResponse();
                 WorkerProtocol.WriteMessage(pipe, header);
+                completed = true;
             }
             finally
             {
-                Marshal.FreeHGlobal(pixels);
+                document.ReleasePixels(pixels, completed);
             }
         }
 
@@ -105,7 +109,7 @@ namespace PDFtoImage.Parallel.Internals
                     if (ipcBitmap)
                         WorkerProtocol.ValidateIpcBitmapLength(length);
 
-                    pixels = Marshal.AllocHGlobal(length);
+                    pixels = document.RentPixels(length);
 
                     return (pixels, stride);
                 });
@@ -114,7 +118,7 @@ namespace PDFtoImage.Parallel.Internals
             }
             catch
             {
-                Marshal.FreeHGlobal(pixels);
+                document.ReleasePixels(pixels, completed: false);
                 throw;
             }
         }

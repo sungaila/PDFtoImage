@@ -4,6 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+#if NET6_0_OR_GREATER
+using System.Numerics;
+#endif
 using System.Threading;
 
 namespace PDFtoImage.Internals
@@ -147,15 +150,16 @@ namespace PDFtoImage.Internals
             // but only if both width and height are not specified (so the original sizes are corrected)
             var correctFromDpi = requestedWidth == null && requestedHeight == null;
 
-            var originalWidth = PageSizes[page].Width;
-            var originalHeight = PageSizes[page].Height;
+            var pageSize = PageSizes[page];
+            var originalWidth = pageSize.Width;
+            var originalHeight = pageSize.Height;
 
             if (!IsFinite(originalWidth) || !IsFinite(originalHeight) || originalWidth <= 0 || originalHeight <= 0)
                 throw new PdfInvalidFormatException();
 
             if (withAspectRatio && !(dpiRelativeToBounds && bounds.HasValue))
             {
-                AdjustForAspectRatio(ref requestedWidth, ref requestedHeight, PageSizes[page]);
+                AdjustForAspectRatio(ref requestedWidth, ref requestedHeight, pageSize);
             }
 
             float width = requestedWidth ?? originalWidth;
@@ -273,84 +277,126 @@ namespace PDFtoImage.Internals
             // All consumers use signed 32-bit strides and byte counts. Validate before
             // allocating pixels or allowing float-to-int overflow to reach PDFium.
             var (bitmapWidth, bitmapHeight) = ValidateBitmapDimensions(width, height);
-            _ = GetRenderBounds(width, height, bounds, originalWidth, originalHeight);
+            var renderBounds = GetRenderBounds(width, height, bounds, originalWidth, originalHeight);
             cancellationToken.ThrowIfCancellationRequested();
             var (pixels, rowBytes) = getPixels(bitmapWidth, bitmapHeight);
             if (pixels == IntPtr.Zero || bitmapWidth <= 0 || bitmapHeight <= 0 || rowBytes < checked(bitmapWidth * 4))
                 throw new ArgumentException("The destination must provide writable BGRA pixels for the rendered page.", nameof(getPixels));
 
-            int horizontalTileCount = (int)Math.Ceiling(width / MaxTileWidth);
-            int verticalTileCount = (int)Math.Ceiling(height / MaxTileHeight);
+            cancellationToken.ThrowIfCancellationRequested();
+            using var loadedPage = _file.OpenPage(page, renderFormFill);
 
-            if (!useTiling || (horizontalTileCount == 1 && verticalTileCount == 1))
+            if (!useTiling || (width <= MaxTileWidth && height <= MaxTileHeight))
             {
-                RenderSubset(_file, page, width, height, rotate, flags, renderFormFill, backgroundColor,
-                    bounds, originalWidth, originalHeight, pixels, rowBytes, cancellationToken);
+                RenderSubset(loadedPage, bitmapWidth, bitmapHeight, rotate, flags, backgroundColor,
+                    renderBounds, pixels, rowBytes, cancellationToken);
+                return;
             }
-            else
+
+            RenderTiles(loadedPage, width, height, bitmapWidth, bitmapHeight, rotate, flags, backgroundColor, bounds,
+                originalWidth, originalHeight, pixels, rowBytes, cancellationToken);
+        }
+
+        private static void RenderTiles(PdfFile.PageData loadedPage, float width, float height, int bitmapWidth, int bitmapHeight,
+            PdfRotation rotate, NativeMethods.FPDFRenderFlags flags, SKColor backgroundColor, RectangleF? bounds,
+            float originalWidth, float originalHeight, IntPtr pixels, int rowBytes, CancellationToken cancellationToken)
+        {
+            var columns = (int)Math.Ceiling(width / MaxTileWidth);
+            var rows = (int)Math.Ceiling(height / MaxTileHeight);
+            var tileWidth = width / columns;
+            var tileHeight = height / rows;
+            var boundsWidthFactor = bounds?.Width / originalWidth ?? 1f;
+            var boundsHeightFactor = bounds?.Height / originalHeight ?? 1f;
+
+            var tilePixelWidth = (int)tileWidth;
+            var tilePixelHeight = (int)tileHeight;
+            var aligned = rowBytes == bitmapWidth * 4 && tileWidth == tilePixelWidth && tileHeight == tilePixelHeight &&
+                tilePixelWidth * columns == bitmapWidth && tilePixelHeight * rows == bitmapHeight;
+
+            // Fractional tiles need the original scaling and pixel rounding. For
+            // translucent backgrounds use Src to avoid blending the background twice.
+            using var target = aligned ? null : new SKBitmap();
+            if (target != null && !target.InstallPixels(new SKImageInfo(bitmapWidth, bitmapHeight, SKColorType.Bgra8888, SKAlphaType.Premul), pixels, rowBytes))
+                throw new InvalidOperationException("Skia could not use the destination pixel buffer for tiled rendering.");
+
+            using var canvas = target == null ? null : new SKCanvas(target);
+            using var paint = aligned || backgroundColor.Alpha == byte.MaxValue
+                ? null
+                : new SKPaint { BlendMode = SKBlendMode.Src };
+            canvas?.Clear(backgroundColor);
+
+            // Direct copies can reuse one mutable scratch bitmap. SKCanvas drawing,
+            // however, copies mutable bitmaps when creating a raster image, so
+            // fractional tiles use independent immutable bitmaps.
+            using var scratch = aligned && columns > 1
+                ? new SKBitmap(tilePixelWidth, tilePixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul)
+                : null;
+            var scratchPixels = scratch?.GetPixels() ?? IntPtr.Zero;
+            var scratchStride = scratch?.RowBytes ?? 0;
+            if (scratch != null && (scratchPixels == IntPtr.Zero || scratchStride < tilePixelWidth * 4))
+                throw new InvalidOperationException("Skia could not allocate the tile pixel buffer.");
+
+            for (int y = 0; y < rows; y++)
             {
-                using var bitmap = new SKBitmap();
-                if (!bitmap.InstallPixels(new SKImageInfo(bitmapWidth, bitmapHeight, SKColorType.Bgra8888, SKAlphaType.Premul), pixels, rowBytes))
-                    throw new InvalidOperationException("Skia could not use the destination pixel buffer for tiled rendering.");
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                float currentTileWidth = width / horizontalTileCount;
-                float currentTileHeight = height / verticalTileCount;
-                float boundsWidthFactor = bounds != null ? bounds.Value.Width / originalWidth : 0f;
-                float boundsHeightFactor = bounds != null ? bounds.Value.Height / originalHeight : 0f;
-
-                using var canvas = new SKCanvas(bitmap);
-                // Each tile already contains its background. Copy translucent tiles
-                // without blending that background into the destination a second time.
-                using var paint = backgroundColor.Alpha == byte.MaxValue
-                    ? null
-                    : new SKPaint { BlendMode = SKBlendMode.Src };
-                canvas.Clear(backgroundColor);
-
-                for (int y = 0; y < verticalTileCount; y++)
+                for (int x = 0; x < columns; x++)
                 {
-                    for (int x = 0; x < horizontalTileCount; x++)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var tileBounds = new RectangleF(
+                        (bounds?.X ?? 0f) * (tileWidth / width) + tileWidth / columns * x * boundsWidthFactor,
+                        (bounds?.Y ?? 0f) * (tileHeight / height) + tileHeight / rows * y * boundsHeightFactor,
+                        tileWidth * boundsWidthFactor,
+                        tileHeight * boundsHeightFactor);
+
+                    var region = GetRenderBounds(tileWidth, tileHeight, tileBounds, width, height);
+
+                    // PDFium can use the full destination stride starting at the
+                    // left edge. For other columns that stride would extend beyond
+                    // the last row, so reuse one tightly packed scratch bitmap.
+                    if (aligned && x == 0)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
+                        var firstRow = IntPtr.Add(pixels, checked(y * tilePixelHeight * rowBytes));
+                        RenderSubset(loadedPage, tilePixelWidth, tilePixelHeight, rotate, flags, backgroundColor,
+                            region, firstRow, rowBytes, cancellationToken);
+                        continue;
+                    }
 
-                        RectangleF currentBounds;
+                    using var fractionalTile = aligned ? null : new SKBitmap(tilePixelWidth, tilePixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    var tile = scratch ?? fractionalTile!;
+                    var tilePixels = aligned ? scratchPixels : tile.GetPixels();
+                    var tileStride = aligned ? scratchStride : tile.RowBytes;
+                    if (tilePixels == IntPtr.Zero || tileStride < tilePixelWidth * 4)
+                        throw new InvalidOperationException("Skia could not allocate the tile pixel buffer.");
 
-                        if (bounds != null)
-                        {
-                            currentBounds = new(
-                                (bounds.Value.X * (currentTileWidth / width)) + (currentTileWidth / horizontalTileCount * x * boundsWidthFactor),
-                                (bounds.Value.Y * (currentTileHeight / height)) + (currentTileHeight / verticalTileCount * y * boundsHeightFactor),
-                                currentTileWidth * boundsWidthFactor,
-                                currentTileHeight * boundsHeightFactor);
-                        }
-                        else
-                        {
-                            currentBounds = new(
-                                currentTileWidth / horizontalTileCount * x,
-                                currentTileHeight / verticalTileCount * y,
-                                currentTileWidth,
-                                currentTileHeight);
-                        }
+                    RenderSubset(loadedPage, tilePixelWidth, tilePixelHeight, rotate, flags, backgroundColor,
+                        region, tilePixels, tileStride, cancellationToken);
 
-                        using var subsetBitmap = RenderSubset(_file!, page, currentTileWidth, currentTileHeight, rotate, flags, renderFormFill, backgroundColor, currentBounds, width, height, cancellationToken);
-
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        canvas.DrawBitmap(
-                            subsetBitmap,
+                    if (aligned)
+                    {
+                        var destination = IntPtr.Add(pixels, checked(y * tilePixelHeight * rowBytes + x * tilePixelWidth * 4));
+                        CopyTile(tilePixels, tileStride, destination, rowBytes, tilePixelWidth, tilePixelHeight);
+                    }
+                    else
+                    {
+                        tile.SetImmutable();
+                        canvas!.DrawBitmap(tile,
                             new SKRect(
-                                (float)Math.Floor(x * currentTileWidth),
-                                (float)Math.Floor(y * currentTileHeight),
-                                (float)Math.Floor(x * currentTileWidth + currentTileWidth),
-                                (float)Math.Floor(y * currentTileHeight + currentTileHeight)),
+                                (float)Math.Floor(x * tileWidth),
+                                (float)Math.Floor(y * tileHeight),
+                                (float)Math.Floor(x * tileWidth + tileWidth),
+                                (float)Math.Floor(y * tileHeight + tileHeight)),
                             SKSamplingOptions.Default, paint);
                     }
                 }
-
-                canvas.Flush();
             }
 
+            canvas?.Flush();
+        }
+
+        private static unsafe void CopyTile(IntPtr source, int stride, IntPtr destination, int rowBytes, int width, int height)
+        {
+            var bytes = width * 4;
+            for (var y = 0; y < height; y++)
+                Buffer.MemoryCopy((byte*)source + (long)y * stride, (byte*)destination + (long)y * rowBytes, bytes, bytes);
         }
 
         private static void AdjustForAspectRatio(ref float? width, ref float? height, SizeF pageSize)
@@ -410,55 +456,27 @@ namespace PDFtoImage.Internals
             return (int)value;
         }
 
-        private static SKBitmap RenderSubset(PdfFile file, int page, float width, float height, PdfRotation rotate, NativeMethods.FPDFRenderFlags flags, bool renderFormFill, SKColor backgroundColor, RectangleF? bounds, float originalWidth, float originalHeight, CancellationToken cancellationToken = default)
+        private static void RenderSubset(PdfFile.PageData page, int width, int height, PdfRotation rotate, NativeMethods.FPDFRenderFlags flags,
+            SKColor backgroundColor, (int X, int Y, int Width, int Height) renderBounds, IntPtr pixels, int rowBytes, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var bitmap = new SKBitmap((int)width, (int)height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            try
-            {
-                RenderSubset(file, page, width, height, rotate, flags, renderFormFill, backgroundColor,
-                    bounds, originalWidth, originalHeight, bitmap.GetPixels(), bitmap.RowBytes, cancellationToken);
-                return bitmap;
-            }
-            catch
-            {
-                bitmap.Dispose();
-                throw;
-            }
-        }
-
-        private static void RenderSubset(PdfFile file, int page, float width, float height, PdfRotation rotate, NativeMethods.FPDFRenderFlags flags, bool renderFormFill, SKColor backgroundColor, RectangleF? bounds, float originalWidth, float originalHeight, IntPtr pixels, int rowBytes, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var renderBounds = GetRenderBounds(width, height, bounds, originalWidth, originalHeight);
             IntPtr handle = IntPtr.Zero;
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                handle = NativeMethods.Bitmap_CreateEx((int)width, (int)height, NativeMethods.FPDFBitmap.BGRA, pixels, rowBytes, out var error);
+                handle = NativeMethods.Bitmap_CreateEx(width, height, NativeMethods.FPDFBitmap.BGRA, pixels, rowBytes, out var error);
 
                 if (handle == IntPtr.Zero)
                     throw PdfException.CreateException(error) ?? new PdfUnknownException();
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!NativeMethods.Bitmap_FillRect(handle, 0, 0, (int)width, (int)height, (uint)backgroundColor))
+                if (!NativeMethods.Bitmap_FillRect(handle, 0, 0, width, height, (uint)backgroundColor))
                     throw new InvalidOperationException("PDFium could not initialize the rendering bitmap.");
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                file.RenderPDFPageToBitmap(
-                    page,
-                    handle,
-                    renderBounds.X,
-                    renderBounds.Y,
-                    renderBounds.Width,
-                    renderBounds.Height,
-                    (int)rotate,
-                    flags,
-                    renderFormFill
-                );
+                page.Render(handle, renderBounds, rotate, flags);
             }
             finally
             {
@@ -469,11 +487,11 @@ namespace PDFtoImage.Internals
             // FPDFBitmap_BGRA uses straight alpha. Skia bitmaps and the worker protocol
             // use premultiplied alpha, including tiles consumed by SKCanvas.
             if (backgroundColor.Alpha != byte.MaxValue)
-                PremultiplyPixels(pixels, (int)width, (int)height, rowBytes, cancellationToken);
+                PremultiplyPixels(pixels, width, height, rowBytes, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        private static unsafe void PremultiplyPixels(IntPtr pixels, int width, int height, int rowBytes, CancellationToken cancellationToken)
+        internal static unsafe void PremultiplyPixels(IntPtr pixels, int width, int height, int rowBytes, CancellationToken cancellationToken)
         {
             for (var y = 0; y < height; y++)
             {
@@ -481,7 +499,23 @@ namespace PDFtoImage.Internals
 
                 var row = (byte*)pixels + (long)y * rowBytes;
 
-                for (var x = 0; x < width; x++)
+                var x = 0;
+#if NET6_0_OR_GREATER
+                if (Vector.IsHardwareAccelerated && BitConverter.IsLittleEndian)
+                {
+                    var pixels32 = (uint*)row;
+                    var mask = new Vector<uint>(0x00ff00ff);
+                    for (; x <= width - Vector<uint>.Count; x += Vector<uint>.Count)
+                    {
+                        var bgra = Vector.Load(pixels32 + x);
+                        var alpha = bgra >> 24;
+                        var rb = ScaleChannels(bgra & mask, alpha, mask);
+                        var g = ScaleChannels((bgra >> 8) & new Vector<uint>(255), alpha, mask);
+                        (rb | (g << 8) | (alpha << 24)).Store(pixels32 + x);
+                    }
+                }
+#endif
+                for (; x < width; x++)
                 {
                     var pixel = row + x * 4;
                     var alpha = pixel[3];
@@ -489,12 +523,28 @@ namespace PDFtoImage.Internals
                     if (alpha == byte.MaxValue)
                         continue;
 
+                    if (alpha == 0)
+                    {
+                        pixel[0] = pixel[1] = pixel[2] = 0;
+                        continue;
+                    }
+
                     pixel[0] = (byte)((pixel[0] * alpha + 127) / 255);
                     pixel[1] = (byte)((pixel[1] * alpha + 127) / 255);
                     pixel[2] = (byte)((pixel[2] * alpha + 127) / 255);
                 }
             }
         }
+
+#if NET6_0_OR_GREATER
+        private static Vector<uint> ScaleChannels(Vector<uint> channels, Vector<uint> alpha, Vector<uint> mask)
+        {
+            // Two independent 16-bit lanes. For 0 <= p <= 255 * 255, dividing p by
+            // 255 with rounding is exactly (t + (t >> 8)) >> 8 where t = p + 128.
+            var t = channels * alpha + new Vector<uint>(0x00800080);
+            return ((t + ((t >> 8) & mask)) >> 8) & mask;
+        }
+#endif
 
         /// <summary>
         /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.

@@ -19,10 +19,11 @@ namespace PDFtoImage.Parallel.Internals
             internal bool ExitUnconfirmed;
         }
 
-        private sealed class Waiter(int priority, long sequence, CancellationToken token) : IComparable<Waiter>
+        private sealed class Waiter(int priority, long sequence, PdfRequest.DocumentState document, CancellationToken token) : IComparable<Waiter>
         {
             public TaskCompletionSource<Slot> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public CancellationToken Token { get; } = token;
+            public PdfRequest.DocumentState Document { get; } = document;
 
             private int Priority => priority;
             private long Sequence => sequence;
@@ -203,7 +204,7 @@ namespace PDFtoImage.Parallel.Internals
 
                         // Let queued conversions claim capacity first. Their starts count towards warmup.
                         slot = _waiting.Count == 0 && warmed.Count + starting < EffectiveCapacity
-                            ? TryReserveSlotLocked(warmed) : null;
+                            ? TryReserveSlotLocked(null, warmed) : null;
 
                         if (slot == null)
                             stateChanged = (_stateChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
@@ -270,7 +271,10 @@ namespace PDFtoImage.Parallel.Internals
 
             try
             {
-                await Task.WhenAll(matching.Select(slot => ReleaseDocumentFromIdleSlotAsync(slot, request.Id))).ConfigureAwait(false);
+                if (matching.Count == 1)
+                    await ReleaseDocumentFromIdleSlotAsync(matching[0], request.Id).ConfigureAwait(false);
+                else
+                    await Task.WhenAll(matching.Select(slot => ReleaseDocumentFromIdleSlotAsync(slot, request.Id))).ConfigureAwait(false);
             }
             finally
             {
@@ -295,7 +299,7 @@ namespace PDFtoImage.Parallel.Internals
 
             try
             {
-                slot = await AcquireAsync(priority, cancellation.Token).ConfigureAwait(false);
+                slot = await AcquireAsync(request.Document, priority, cancellation.Token).ConfigureAwait(false);
                 worker = await GetOrStartWorkerAsync(slot, cancellation.Token).ConfigureAwait(false);
 
                 started = _clock.GetTimestamp();
@@ -379,7 +383,7 @@ namespace PDFtoImage.Parallel.Internals
             _ => "failed"
         };
 
-        private async Task<Slot> AcquireAsync(int priority, CancellationToken cancellationToken)
+        private async Task<Slot> AcquireAsync(PdfRequest.DocumentState document, int priority, CancellationToken cancellationToken)
         {
             CancellationTokenSource? deadline = null;
             CancellationTokenSource? queueCancellation = null;
@@ -391,7 +395,7 @@ namespace PDFtoImage.Parallel.Internals
                 cancellationToken.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_disposed, typeof(ParallelPdfProcessor));
 
-                if (_waiting.Count == 0 && TryReserveSlotLocked() is { } immediate)
+                if (_waiting.Count == 0 && TryReserveSlotLocked(document) is { } immediate)
                 {
                     PublishStateLocked();
 
@@ -404,7 +408,7 @@ namespace PDFtoImage.Parallel.Internals
                     queueCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
                 }
 
-                waiter = new Waiter(priority, _sequence++, queueCancellation?.Token ?? cancellationToken);
+                waiter = new Waiter(priority, _sequence++, document, queueCancellation?.Token ?? cancellationToken);
                 _waiting.Add(waiter);
                 PumpLocked();
             }
@@ -463,7 +467,7 @@ namespace PDFtoImage.Parallel.Internals
                     continue;
                 }
 
-                var slot = TryReserveSlotLocked();
+                var slot = TryReserveSlotLocked(waiter.Document);
 
                 if (slot == null)
                     break;
@@ -474,26 +478,38 @@ namespace PDFtoImage.Parallel.Internals
             PublishStateLocked();
         }
 
-        private Slot? TryReserveSlotLocked(HashSet<Slot>? warmed = null)
+        private Slot? TryReserveSlotLocked(PdfRequest.DocumentState? document, HashSet<Slot>? warmed = null)
         {
             if (_leased >= EffectiveCapacity)
                 return null;
 
-            Slot? chosen = null;
-
+            // Priority determines which job runs next. Among idle workers prefer
+            // the same document, then an empty worker, then the most recent one.
+            var chosenIndex = -1;
             for (var index = _available.Count - 1; index >= 0; index--)
             {
                 var slot = _available[index];
-
                 if (warmed != null && warmed.Contains(slot))
                     continue;
 
-                chosen = slot;
-                _available.RemoveAt(index);
-                break;
+                var loaded = slot.Worker?.LoadedDocument;
+                if (document == null || loaded == document)
+                {
+                    chosenIndex = index;
+                    break;
+                }
+
+                if (chosenIndex < 0 || (loaded == null && _available[chosenIndex].Worker?.LoadedDocument != null))
+                    chosenIndex = index;
             }
 
-            if (chosen == null)
+            Slot chosen;
+            if (chosenIndex >= 0)
+            {
+                chosen = _available[chosenIndex];
+                _available.RemoveAt(chosenIndex);
+            }
+            else
             {
                 // Slots being unloaded or retired still count towards the process limit.
                 if (_workers.Count >= WorkerCount)

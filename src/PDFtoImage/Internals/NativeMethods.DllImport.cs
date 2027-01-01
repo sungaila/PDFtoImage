@@ -176,12 +176,6 @@ namespace PDFtoImage.Internals
             public static extern void FORM_OnAfterLoadPage(IntPtr page, IntPtr _form);
 
             [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
-            public static extern double FPDF_GetPageWidth(IntPtr page);
-
-            [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
-            public static extern double FPDF_GetPageHeight(IntPtr page);
-
-            [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
             public static extern void FORM_OnBeforeClosePage(IntPtr page, IntPtr _form);
 
             [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
@@ -219,6 +213,9 @@ namespace PDFtoImage.Internals
 
             [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
             public static extern int FPDFAvail_IsDocAvail(IntPtr avail, IntPtr hints);
+
+            [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
+            public static extern int FPDFAvail_IsLinearized(IntPtr avail);
 
             [DllImport("pdfium", CallingConvention = CallingConvention.Cdecl)]
             public static extern int FPDFAvail_IsPageAvail(IntPtr avail, int page_index, IntPtr hints);
