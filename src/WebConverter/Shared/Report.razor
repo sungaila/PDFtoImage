@@ -109,11 +109,13 @@
                     <label>Scenario <select class="form-select" data-scenario></select></label>
                     <label hidden>Resolution <select class="form-select" data-dpi></select></label>
                 }
-                <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
-                <button type="button" class="btn btn-link btn-sm" data-share disabled>Share</button>
-                <span data-share-status role="status"></span>
-                <input data-share-url type="url" aria-label="Run URL" readonly hidden />
+                <div class="run-links">
+                    <a data-job target="_blank" rel="noopener">Workflow run ↗</a>
+                    <a data-share title="Copy the link to this run" hidden>Share</a>
+                </div>
             </div>
+            <span class="share-feedback" data-share-status role="status"></span>
+            <input class="form-control form-control-sm share-url" data-share-url type="url" aria-label="Run URL" readonly hidden />
             <div data-errors role="alert"></div>
             <p data-context></p>
             <div class="plots">

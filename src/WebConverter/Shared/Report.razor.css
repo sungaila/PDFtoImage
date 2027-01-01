@@ -155,7 +155,19 @@ p, .toolbar { color: var(--bs-secondary-color); font-size: .92rem; }
 a { color: var(--bs-link-color); }
 .filters { align-items: end; padding: 1rem 0; border-top: 1px solid var(--bs-border-color); }
 .filters label { display: grid; gap: .35rem; font-size: .85rem; font-weight: 600; }
-.filters a { padding-bottom: .45rem; }
+.run-links {
+    display: inline-flex;
+    align-items: center;
+    gap: .85rem;
+    min-height: calc(1.5em + .75rem + 2px);
+    white-space: nowrap;
+}
+.share-feedback {
+    display: block;
+    color: var(--bs-secondary-color);
+    font-size: .85rem;
+}
+.share-url { width: min(100%, 36rem); margin-block: .25rem .75rem; }
 .plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .plots section { min-width: 0; border: 1px solid var(--bs-border-color); border-radius: .75rem; padding: 1rem; }
 .plot { position: relative; height: 16rem; overflow: hidden; }

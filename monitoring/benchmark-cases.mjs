@@ -6,9 +6,10 @@ export function createCases(hash, { wikimedia, mixed }) {
     const fixtures = new Map([social, forms, wikimedia, mixed].map(pdf => [pdf, hash(pdf)]));
     const cases = {};
     function add(id, pdf, group, groupLabel, label, options, args) {
+        const version = ['tile', 'preview', 'background', 'control-preview', 'control-crop'].includes(args[0]) ? 2 : 1;
         cases[id] = {
             pdf, args: args.map(String),
-            definition: { version: 1, fixture: fixtures.get(pdf), group, groupLabel, label, parallel: false, warmup: true, ...options }
+            definition: { version, fixture: fixtures.get(pdf), group, groupLabel, label, parallel: false, warmup: true, ...options }
         };
     }
 
@@ -49,7 +50,7 @@ export function createCases(hash, { wikimedia, mixed }) {
     add('control-preview', social, 'control-preview', 'Standard thumbnail', 'PDFtoImage',
         { pageIndex: 0, width: 320, aspectRatio: true }, ['control-preview']);
     add('control-crop', social, 'control-crop', 'Rotation and crop', 'PDFtoImage',
-        { pageIndex: 0, dpi: 72, rotation: 90, bounds: '32,24,320,160' }, ['control-crop']);
+        { pageIndex: 0, dpi: 72, rotation: 90, bounds: '140,480,320,160' }, ['control-crop', 140, 480]);
     add('control-png', social, 'control-png', 'Serial PNG', 'PDFtoImage',
         { pageIndex: 0, width: 840, height: 420, format: 'PNG' }, ['control-png']);
 

@@ -110,14 +110,15 @@ internal static class BenchmarkCases
             case "control-crop":
                 (width, height) = (320, 160);
                 options = new RenderOptions(Dpi: 72, Rotation: PdfRotation.Rotate90,
-                    Bounds: new RectangleF(32, 24, width, height), DpiRelativeToBounds: true);
+                    Bounds: new RectangleF(Number(args[1]), Number(args[2]), width, height), DpiRelativeToBounds: true);
                 break;
             default:
                 throw new ArgumentException("Unknown image case.");
         }
 
-        // Initialize PDFium and the rendering path without retaining a second large bitmap.
-        using (Conversion.ToImage(input, options: new RenderOptions(Width: 200, Height: 200))) { }
+        // Warm the same rendering path; dispose the warm-up bitmap before timing.
+        using (var warm = Conversion.ToImage(input, options: options))
+            ValidateBitmap(warm, width, height);
         var timer = Stopwatch.StartNew();
         using var bitmap = Conversion.ToImage(input, options: options);
         timer.Stop();
@@ -150,6 +151,14 @@ internal static class BenchmarkCases
     {
         if (image == null || image.Width != width || image.Height != height || image.GetPixels() == IntPtr.Zero)
             throw new InvalidDataException($"Expected {width} x {height}, received {image?.Width} x {image?.Height}.");
+
+        // Cheap smoke check outside the timed interval, not a golden-image comparison.
+        var first = image.GetPixel(0, 0);
+        for (var y = 0; y < height; y += Math.Max(1, height / 128))
+            for (var x = 0; x < width; x += Math.Max(1, width / 128))
+                if (image.GetPixel(x, y) != first)
+                    return;
+        throw new InvalidDataException("Rendered fixture has no sampled pixel variation.");
     }
 
     private static int Number(string value) => int.Parse(value, CultureInfo.InvariantCulture);

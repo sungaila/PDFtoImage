@@ -405,7 +405,7 @@ export function mount(host, kind, navigation, address) {
         const chronological = history.slice().reverse();
         const view = canary ? canaryView(ui, run, chronological) : benchmarkView(ui, run, wanted, selectFilter);
         ui.errors.textContent = [...selectionErrors, ...issues].join('\n');
-        ui.share.disabled = selectionErrors.length > 0;
+        setShareUrl(selectionErrors.length ? null : new URL(reportPath(kind, readSelection()), document.baseURI).href);
         if (!globalThis.Chart) {
             ui.errors.append('\nCharts unavailable. Results are listed below.');
             return;
@@ -527,7 +527,7 @@ export function mount(host, kind, navigation, address) {
         }
         listRuns(id);
         ui.content.hidden = !history.length;
-        ui.share.disabled = true;
+        setShareUrl(null);
         host.querySelector('#run').classList.toggle('missing-run', missingRun);
         if (missingRun) {
             ui.state.textContent = 'Run ' + id + ' is unavailable. Select another run or refresh.';
@@ -546,7 +546,8 @@ export function mount(host, kind, navigation, address) {
         const id = ++generation;
         const current = () => id === generation && !controller.signal.aborted;
         clearPlots();
-        ui.refresh.disabled = ui.more.disabled = ui.share.disabled = true;
+        ui.refresh.disabled = ui.more.disabled = true;
+        setShareUrl(null);
         ui.state.textContent = 'Loading results…';
         ui.message.textContent = '';
         try {
@@ -614,13 +615,22 @@ export function mount(host, kind, navigation, address) {
         drawRun(selection);
         updateUrl(readSelection());
     };
-    ui.share.onclick = async () => {
-        const url = new URL(reportPath(kind, readSelection()), document.baseURI).href;
+    function setShareUrl(url) {
+        if (url) ui.share.href = url;
+        else ui.share.removeAttribute('href');
+        ui.share.hidden = !url;
+    }
+
+    ui.share.onclick = async event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const url = ui.share.href;
         ui['share-url'].hidden = true;
         try {
             await navigator.clipboard.writeText(url);
-            ui['share-status'].textContent = 'Link copied';
+            if (ui.share.href === url) ui['share-status'].textContent = 'Link copied';
         } catch {
+            if (ui.share.href !== url) return;
             ui['share-status'].textContent = 'Copy this link';
             ui['share-url'].value = url;
             ui['share-url'].hidden = false;
