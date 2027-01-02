@@ -67,15 +67,7 @@ namespace PDFtoImage
             RejectNativeReentrancy();
             try
             {
-                EnterNativeAccess();
-                try
-                {
-                    return new PdfDocument(NativePdfDocument.Load(pdfStream, password, disposeStream: false), pdfStream, leaveOpen);
-                }
-                finally
-                {
-                    ExitNativeAccess();
-                }
+                return OpenCore(pdfStream, leaveOpen, password);
             }
             catch
             {
@@ -83,6 +75,42 @@ namespace PDFtoImage
                     pdfStream.Dispose();
 
                 throw;
+            }
+        }
+
+        /// <summary>Opens a PDF from a readable, seekable stream on the thread pool.</summary>
+        /// <param name="pdfStream">The PDF stream. Keep it accessible and unchanged while the document is open.</param>
+        /// <param name="leaveOpen">Whether the caller retains ownership, including on failure or cancellation.</param>
+        /// <param name="password">The optional PDF password.</param>
+        /// <param name="cancellationToken">Cancels opening before the native load starts.</param>
+        public static async Task<PdfDocument> OpenAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, CancellationToken cancellationToken = default)
+        {
+            if (pdfStream == null)
+                throw new ArgumentNullException(nameof(pdfStream));
+
+            RejectNativeReentrancy();
+            try
+            {
+                return await Task.Run(() => OpenCore(pdfStream, leaveOpen, password), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                if (!leaveOpen)
+                    await StreamLifetime.DisposeAfterOperationAsync(pdfStream, failure).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        private static PdfDocument OpenCore(Stream pdfStream, bool leaveOpen, string? password)
+        {
+            EnterNativeAccess();
+            try
+            {
+                return new PdfDocument(NativePdfDocument.Load(pdfStream, password, disposeStream: false), pdfStream, leaveOpen);
+            }
+            finally
+            {
+                ExitNativeAccess();
             }
         }
 
@@ -107,6 +135,16 @@ namespace PDFtoImage
                 ? (Stream)new MemoryStream(array.Array, array.Offset, array.Count, writable: false)
                 : new PdfMemoryStream(pdfBytes);
             return Open(stream, password: password);
+        }
+
+        /// <summary>Opens a PDF from borrowed memory on the thread pool without copying it.</summary>
+        /// <param name="pdfBytes">Keep the memory valid and unchanged until the document is disposed.</param>
+        /// <param name="password">The optional PDF password.</param>
+        /// <param name="cancellationToken">Cancels opening before the native load starts.</param>
+        public static Task<PdfDocument> OpenAsync(ReadOnlyMemory<byte> pdfBytes, string? password = null, CancellationToken cancellationToken = default)
+        {
+            RejectNativeReentrancy();
+            return Task.Run(() => Open(pdfBytes, password), cancellationToken);
         }
 
         /// <inheritdoc />
@@ -325,6 +363,19 @@ namespace PDFtoImage
             return completion.Task;
         }
 
+        private static void CloseNative(NativePdfDocument document)
+        {
+            EnterNativeAccess();
+            try
+            {
+                document.Dispose();
+            }
+            finally
+            {
+                ExitNativeAccess();
+            }
+        }
+
         private async Task CloseAsync(TaskCompletionSource<bool> completion, bool asynchronous)
         {
             try
@@ -340,12 +391,14 @@ namespace PDFtoImage
                 _document = null;
                 try
                 {
-                    EnterNativeAccess();
-                    document.Dispose();
+                    // Even an idle document can wait for another document's PDFium call.
+                    if (asynchronous)
+                        await Task.Run(() => CloseNative(document)).ConfigureAwait(false);
+                    else
+                        CloseNative(document);
                 }
                 finally
                 {
-                    ExitNativeAccess();
                     _access.Release();
                     if (!_leaveOpen)
                     {

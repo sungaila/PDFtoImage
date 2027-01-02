@@ -20,7 +20,7 @@ namespace PDFtoImage.Parallel
     [SupportedOSPlatform("windows10.0")]
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macos")]
-    public sealed partial class ParallelPdfProcessor : IParallelPdfProcessor
+    public sealed partial class ParallelPdfProcessor : IParallelPdfEncoder
     {
         private readonly WorkerPool _pool;
 

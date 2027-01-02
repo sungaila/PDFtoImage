@@ -246,7 +246,8 @@ namespace PDFtoImage
 
             try
             {
-                using var document = await Task.Run(() => PdfDocument.Open(pdfStream, leaveOpen: true, password), cancellationToken).ConfigureAwait(false);
+                var document = await PdfDocument.OpenAsync(pdfStream, leaveOpen: true, password, cancellationToken).ConfigureAwait(false);
+                await using var lifetime = document.ConfigureAwait(false);
                 await foreach (var bitmap in document.ToImagesAsync(pages, options, cancellationToken).ConfigureAwait(false))
                     yield return bitmap;
             }
@@ -278,7 +279,8 @@ namespace PDFtoImage
             try
             {
                 var selection = SnapshotPages(pages, cancellationToken);
-                using var document = await Task.Run(() => PdfDocument.Open(pdfStream, leaveOpen: true, password), cancellationToken).ConfigureAwait(false);
+                var document = await PdfDocument.OpenAsync(pdfStream, leaveOpen: true, password, cancellationToken).ConfigureAwait(false);
+                await using var lifetime = document.ConfigureAwait(false);
                 await foreach (var bitmap in document.ToImagesAsync(selection, options, cancellationToken).ConfigureAwait(false))
                     yield return bitmap;
             }
@@ -305,7 +307,8 @@ namespace PDFtoImage
 
             try
             {
-                using var document = await Task.Run(() => PdfDocument.Open(pdfStream, leaveOpen: true, password), cancellationToken).ConfigureAwait(false);
+                var document = await PdfDocument.OpenAsync(pdfStream, leaveOpen: true, password, cancellationToken).ConfigureAwait(false);
+                await using var lifetime = document.ConfigureAwait(false);
                 await foreach (var bitmap in document.ToImagesAsync(options: options, cancellationToken: cancellationToken).ConfigureAwait(false))
                     yield return bitmap;
             }

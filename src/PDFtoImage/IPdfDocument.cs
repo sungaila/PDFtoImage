@@ -2,6 +2,8 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,6 +15,32 @@ namespace PDFtoImage
     /// <remarks>The caller owns each returned bitmap and must dispose it.</remarks>
     public interface IPdfDocument : IDisposable, IAsyncDisposable
     {
+        /// <inheritdoc cref="PdfDocument.OpenAsync(Stream, bool, string, CancellationToken)"/>
+#if NET6_0_OR_GREATER
+        [SupportedOSPlatform("Windows")]
+        [SupportedOSPlatform("Linux")]
+        [SupportedOSPlatform("macOS")]
+        [SupportedOSPlatform("iOS17.4")]
+        [SupportedOSPlatform("MacCatalyst17.4")]
+        [SupportedOSPlatform("Android31.0")]
+        [SupportedOSPlatform("browser")]
+#endif
+        public static async Task<IPdfDocument> OpenAsync(Stream pdfStream, bool leaveOpen = false, string? password = null, CancellationToken cancellationToken = default) =>
+            await PdfDocument.OpenAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
+
+        /// <inheritdoc cref="PdfDocument.OpenAsync(ReadOnlyMemory{byte}, string, CancellationToken)"/>
+#if NET6_0_OR_GREATER
+        [SupportedOSPlatform("Windows")]
+        [SupportedOSPlatform("Linux")]
+        [SupportedOSPlatform("macOS")]
+        [SupportedOSPlatform("iOS17.4")]
+        [SupportedOSPlatform("MacCatalyst17.4")]
+        [SupportedOSPlatform("Android31.0")]
+        [SupportedOSPlatform("browser")]
+#endif
+        public static async Task<IPdfDocument> OpenAsync(ReadOnlyMemory<byte> pdfBytes, string? password = null, CancellationToken cancellationToken = default) =>
+            await PdfDocument.OpenAsync(pdfBytes, password, cancellationToken).ConfigureAwait(false);
+
         /// <summary>Gets the number of pages in the document.</summary>
         int PageCount { get; }
 

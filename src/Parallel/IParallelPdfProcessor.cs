@@ -62,7 +62,11 @@ namespace PDFtoImage.Parallel
         Task EncodeAsync(Stream pdfStream, Stream destination, ImageEncodingFormat format, Index page = default,
             bool leaveOpen = false, string? password = null, RenderOptions options = default,
             ImageEncodingOptions? encodingOptions = null, RequestPriority priority = RequestPriority.Default, CancellationToken cancellationToken = default);
+    }
 
+    /// <summary>Extends parallel PDF processing with ordered multi-page encoding.</summary>
+    public interface IParallelPdfEncoder : IParallelPdfProcessor
+    {
 #pragma warning disable RS0026 // The range overload requires a Range argument.
         /// <summary>Renders and encodes the selected pages in workers and writes each image to its own destination.</summary>
         /// <param name="pdfStream">The PDF to render.</param>

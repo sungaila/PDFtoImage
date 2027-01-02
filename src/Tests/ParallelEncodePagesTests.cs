@@ -24,7 +24,7 @@ namespace PDFtoImage.Tests
         [DataRow(ProcessorTransferMode.MemoryMappedFile)]
         public async Task WritesEncodedPagesInOrderAndKeepsWorkerReusable(ProcessorTransferMode transferMode)
         {
-            await using IParallelPdfProcessor processor = new ParallelPdfProcessor(new ProcessorOptions
+            await using IParallelPdfEncoder processor = new ParallelPdfProcessor(new ProcessorOptions
             {
                 WorkerCount = 2,
                 TransferMode = transferMode

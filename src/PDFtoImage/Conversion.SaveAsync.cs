@@ -386,7 +386,8 @@ namespace PDFtoImage
             try
             {
                 PdfDocument.ValidateQuality(quality);
-                using var document = await Task.Run(() => PdfDocument.Open(pdfStream, leaveOpen: true, password), cancellationToken).ConfigureAwait(false);
+                var document = await PdfDocument.OpenAsync(pdfStream, leaveOpen: true, password, cancellationToken).ConfigureAwait(false);
+                await using var lifetime = document.ConfigureAwait(false);
                 await save(document).ConfigureAwait(false);
             }
             catch (Exception exception)
@@ -405,7 +406,8 @@ namespace PDFtoImage
             Func<PdfDocument, Task> save, CancellationToken cancellationToken)
         {
             PdfDocument.ValidateQuality(quality);
-            using var document = await Task.Run(() => PdfDocument.Open(pdfBytes, password), cancellationToken).ConfigureAwait(false);
+            var document = await PdfDocument.OpenAsync(pdfBytes, password, cancellationToken).ConfigureAwait(false);
+            await using var lifetime = document.ConfigureAwait(false);
             await save(document).ConfigureAwait(false);
         }
     }

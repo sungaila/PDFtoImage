@@ -114,7 +114,7 @@ namespace PDFtoImage.Tests
             var methods = typeof(Conversion).GetMethods();
             var base64 = methods.Where(method => method.GetParameters().Any(parameter => parameter.Name == "pdfAsBase64String")).ToArray();
             Assert.HasCount(16, base64);
-            Assert.IsTrue(base64.All(method => ((ObsoleteAttribute?)Attribute.GetCustomAttribute(method, typeof(ObsoleteAttribute))) is { IsError: false }));
+            Assert.IsTrue(base64.All(method => Attribute.GetCustomAttribute(method, typeof(ObsoleteAttribute)) is ObsoleteAttribute { IsError: false }));
             Assert.IsTrue(methods.Where(method => method.Name.StartsWith("SavePng", StringComparison.Ordinal))
                 .All(method => method.GetParameters().All(parameter => parameter.Name != "quality")));
         }

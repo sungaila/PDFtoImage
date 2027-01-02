@@ -4,6 +4,8 @@
 override PDFtoImage.PdfPageOutputContext.GetHashCode() -> int
 PDFtoImage.IPdfDocument
 PDFtoImage.IPdfDocument.GetPageSizeAsync(System.Index page = default(System.Index), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Drawing.SizeF>!
+PDFtoImage.IPdfDocument.OpenAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PDFtoImage.IPdfDocument!>!
+PDFtoImage.IPdfDocument.OpenAsync(System.ReadOnlyMemory<byte> pdfBytes, string? password = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PDFtoImage.IPdfDocument!>!
 PDFtoImage.IPdfDocument.PageCount.get -> int
 PDFtoImage.IPdfDocument.ToImageAsync(System.Index page = default(System.Index), PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SkiaSharp.SKBitmap!>!
 PDFtoImage.IPdfDocument.ToImagesAsync(System.Collections.Generic.IEnumerable<int>? pages = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions), System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<SkiaSharp.SKBitmap!>!
@@ -87,6 +89,8 @@ static PDFtoImage.Conversion.SaveWebpsAsync(System.Func<PDFtoImage.PdfPageOutput
 static PDFtoImage.PdfDocument.Open(byte[]! pdfBytes, string? password = null) -> PDFtoImage.PdfDocument!
 static PDFtoImage.PdfDocument.Open(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null) -> PDFtoImage.PdfDocument!
 static PDFtoImage.PdfDocument.Open(System.ReadOnlyMemory<byte> pdfBytes, string? password = null) -> PDFtoImage.PdfDocument!
+static PDFtoImage.PdfDocument.OpenAsync(System.IO.Stream! pdfStream, bool leaveOpen = false, string? password = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PDFtoImage.PdfDocument!>!
+static PDFtoImage.PdfDocument.OpenAsync(System.ReadOnlyMemory<byte> pdfBytes, string? password = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PDFtoImage.PdfDocument!>!
 static PDFtoImage.PdfPageOutputContext.operator !=(PDFtoImage.PdfPageOutputContext left, PDFtoImage.PdfPageOutputContext right) -> bool
 static PDFtoImage.PdfPageOutputContext.operator ==(PDFtoImage.PdfPageOutputContext left, PDFtoImage.PdfPageOutputContext right) -> bool
 *REMOVED*static PDFtoImage.Conversion.SaveJpeg(string! imageFilename, byte[]! pdfAsByteArray, System.Index page = default(System.Index), string? password = null, PDFtoImage.RenderOptions options = default(PDFtoImage.RenderOptions)) -> void

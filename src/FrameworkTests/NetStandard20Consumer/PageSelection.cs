@@ -24,7 +24,7 @@ namespace PDFtoImage.FrameworkTests.NetStandard20Consumer
 
         public static async Task<int> RenderAsync(byte[] pdf, CancellationToken cancellationToken)
         {
-            IPdfDocument document = PdfDocument.Open((ReadOnlyMemory<byte>)pdf);
+            IPdfDocument document = await IPdfDocument.OpenAsync(pdf, cancellationToken: cancellationToken).ConfigureAwait(false);
             await using var lifetime = document.ConfigureAwait(false);
             var width = 0;
             await foreach (var image in document.ToImagesAsync(0..1, new RenderOptions(Dpi: 72), cancellationToken).ConfigureAwait(false))

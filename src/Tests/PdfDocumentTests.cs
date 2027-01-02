@@ -83,6 +83,54 @@ namespace PDFtoImage.Tests
         }
 
         [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task OpenAsyncHonorsOwnershipOnCancellationAndFailure(bool leaveOpen)
+        {
+            using var canceled = new TrackingStream(SinglePdf);
+            using var invalid = new TrackingStream([1, 2, 3]);
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                IPdfDocument.OpenAsync(canceled, leaveOpen, cancellationToken: new CancellationToken(true)));
+            await Assert.ThrowsAsync<PdfException>(() =>
+                PdfDocument.OpenAsync(invalid, leaveOpen, cancellationToken: Token));
+            Assert.AreEqual(leaveOpen ? 0 : 1, canceled.DisposeCount);
+            Assert.AreEqual(leaveOpen ? 0 : 1, invalid.DisposeCount);
+        }
+
+        [TestMethod]
+        public async Task DisposeAsyncReturnsWhileAnotherDocumentIsRendering()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var stream = new TrackingStream(MultiPdf);
+            await using var rendering = await PdfDocument.OpenAsync(stream, leaveOpen: true, cancellationToken: Token);
+            await using var idle = await PdfDocument.OpenAsync(SinglePdf, cancellationToken: Token);
+            stream.BeforeRead = () =>
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(15), Token))
+                    throw new TimeoutException("The render was not released.");
+            };
+            var render = rendering.ToImageAsync(^1, Small, Token);
+            try
+            {
+                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), Token));
+                // Observe the return of DisposeAsync separately from completion of the close.
+                var call = Task.Run(() => idle.DisposeAsync(), Token);
+                Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(5), Token)));
+                var close = await call;
+                Assert.IsFalse(close.IsCompleted);
+                release.Set();
+                await close;
+            }
+            finally
+            {
+                release.Set();
+                using var result = await render;
+            }
+        }
+
+        [TestMethod]
         public async Task AsyncDisposalWaitsForRenderAndCancelsQueuedAccess()
         {
             using var entered = new ManualResetEventSlim();
