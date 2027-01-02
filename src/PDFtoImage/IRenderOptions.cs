@@ -1,4 +1,4 @@
-﻿using SkiaSharp;
+using SkiaSharp;
 using System.Drawing;
 
 namespace PDFtoImage
@@ -54,7 +54,7 @@ namespace PDFtoImage
         SKColor? BackgroundColor { get; init; }
 
         /// <summary>
-        /// Specifies the bounds for the page relative to <see cref="Conversion.GetPageSizes(string,string)"/>. This can be used for clipping (bounds inside of page) or additional margins (bounds outside of page). The bound units are relative to the PDF size (at 72 DPI).
+        /// Specifies the bounds for the page relative to <see cref="PdfDocument.GetPageSizes()"/>. This can be used for clipping (bounds inside of page) or additional margins (bounds outside of page). The bound units are relative to the PDF size (at 72 DPI).
         /// </summary>
         RectangleF? Bounds { get; init; }
 

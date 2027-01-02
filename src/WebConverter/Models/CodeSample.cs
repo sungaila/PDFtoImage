@@ -12,8 +12,7 @@ namespace PDFtoImage.WebConverter.Models
         public const string Password = "password: \"YOUR_PDF_PASSWORD\"";
         public string Page => $"page: {request.PageIndex}";
         public string Method => $"PDFtoImage.Conversion.Save{request.Format}";
-        public string Quality => $"// Web Converter quality: {request.Quality}. PDFtoImage.Conversion.SaveJpeg uses 100.\n" +
-            "// For custom JPEG quality, use PDFtoImage.Conversion.ToImage and SkiaSharp.SKBitmap.Encode.";
+        public string Quality => $"quality: {request.Quality}";
 
         public string Option(string name)
         {
@@ -72,9 +71,6 @@ namespace PDFtoImage.WebConverter.Models
             AddIfChanged(nameof(options.DpiRelativeToBounds), options.DpiRelativeToBounds != defaults.DpiRelativeToBounds);
 
             var lines = new List<string> { File, "" };
-            if (request.Format == SKEncodedImageFormat.Jpeg)
-                lines.Add(Quality);
-
             var call = $"{Method}(\"output.{request.Extension}\", pdf";
             if (request.PageIndex != 0)
                 call += $", {Page}";
@@ -82,6 +78,8 @@ namespace PDFtoImage.WebConverter.Models
                 call += $",\n    {Password}";
             if (arguments.Count > 0)
                 call += ",\n    options: new PDFtoImage.RenderOptions(\n        " + string.Join(",\n        ", arguments) + ")";
+            if (request.Format == SKEncodedImageFormat.Jpeg)
+                call += $",\n    {Quality}";
 
             lines.Add(call + ");");
             return string.Join("\n", lines);

@@ -20,7 +20,7 @@ namespace PDFtoImage.Parallel
     [SupportedOSPlatform("windows10.0")]
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macos")]
-    public sealed class ParallelPdfProcessor : IParallelPdfProcessor
+    public sealed partial class ParallelPdfProcessor : IParallelPdfEncoder
     {
         private readonly WorkerPool _pool;
 
@@ -248,12 +248,7 @@ namespace PDFtoImage.Parallel
             ArgumentNullException.ThrowIfNull(pdfStream);
             if (!destination.CanWrite || ReferenceEquals(destination, pdfStream))
                 throw new ArgumentException("The destination must be a separate writable stream.", nameof(destination));
-            if (!Enum.IsDefined(format))
-                throw new ArgumentOutOfRangeException(nameof(format));
-            if (encodingOptions?.Quality is < 0 or > 100)
-                throw new ArgumentOutOfRangeException(nameof(encodingOptions), "Quality must be between 0 and 100.");
-            if (format == ImageEncodingFormat.Png && encodingOptions?.Quality != null)
-                throw new ArgumentException("PNG does not accept a quality setting.", nameof(encodingOptions));
+            ValidateEncoding(format, encodingOptions);
 
             var (request, pdf) = await BeginAndReadPdfAsync(pdfStream, leaveOpen, password, cancellationToken).ConfigureAwait(false);
 
@@ -288,7 +283,8 @@ namespace PDFtoImage.Parallel
                 return await RunOnDocumentAsync(pdf, run, request.Token).ConfigureAwait(false);
         }
 
-        private async Task<T> RunOnDocumentAsync<T>(PdfRequest pdf, Func<PdfRequest, CancellationToken, Task<T>> run, CancellationToken cancellationToken)
+        private async Task<T> RunOnDocumentAsync<T>(PdfRequest pdf, Func<PdfRequest, CancellationToken, Task<T>> run,
+            CancellationToken cancellationToken, bool preserveOperationFailure = false)
         {
             T? result = default;
             Exception? failure = null;
@@ -309,7 +305,8 @@ namespace PDFtoImage.Parallel
             }
             catch (Exception cleanup)
             {
-                failure = CombineCleanupFailure(failure, cleanup);
+                if (!preserveOperationFailure || failure == null)
+                    failure = CombineCleanupFailure(failure, cleanup);
             }
 
             try
@@ -318,7 +315,8 @@ namespace PDFtoImage.Parallel
             }
             catch (Exception cleanup)
             {
-                failure = CombineCleanupFailure(failure, cleanup);
+                if (!preserveOperationFailure || failure == null)
+                    failure = CombineCleanupFailure(failure, cleanup);
             }
 
             if (failure == null && cancellationToken.IsCancellationRequested)

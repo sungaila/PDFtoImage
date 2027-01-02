@@ -98,6 +98,7 @@
 	<!-- Shared packages -->
 	<ItemGroup>
 		<PackageReference Include="SkiaSharp" PrivateAssets="analyzers" />
+		<PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
 		<PackageReference Include="Microsoft.Bcl.Memory" />
 		<PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
 	</ItemGroup>

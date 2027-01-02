@@ -15,6 +15,7 @@
     <PackageVersion Include="Markdig.Signed" Version="1.8.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.Gateway" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Bcl.Memory" Version="11.0.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="11.0.1" />
