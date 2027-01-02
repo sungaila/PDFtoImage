@@ -63,7 +63,7 @@ on:
 
 jobs:
   dependency-submission:
-    name: Dependency submission
+    name: Dependency review
     runs-on: windows-latest
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
@@ -73,6 +73,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          sparse-checkout: |
+            src/PDFtoImage
+            src/Parallel
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -88,24 +91,21 @@ jobs:
           maui-maccatalyst
           maui-windows
           wasm-tools
-      - name: Restore
-        run: dotnet restore src/PDFtoImage.Build.slnf
+      - name: Restore and audit package projects
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $restoreOptions = @('-p:NuGetAudit=true', '-p:NuGetAuditMode=all')
+          if ($env:EVENT_NAME -eq 'pull_request') {
+            $restoreOptions += '-warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905'
+          }
+          dotnet restore src/PDFtoImage/PDFtoImage.csproj @restoreOptions
+          dotnet restore src/Parallel/Parallel.csproj @restoreOptions
       - name: Component detection
         uses: advanced-security/component-detection-dependency-submission-action@v0.1.4
         with:
           detectorsCategories: "NuGet"
-  dependency-review:
-    name: Dependency review
-    needs: dependency-submission
-    runs-on: ubuntu-slim
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Review
-        uses: actions/dependency-review-action@v5.0.0
   lint:
     name: Lint
     runs-on: windows-latest
