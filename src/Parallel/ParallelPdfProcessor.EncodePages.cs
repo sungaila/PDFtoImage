@@ -42,9 +42,11 @@ namespace PDFtoImage.Parallel
             {
                 await RunOnDocumentAsync(pdf, async (input, token) =>
                 {
-                    var selection = range is Range pageRange ? PageSelection.FromRange(pageRange)
-                        : pages == null ? PageSelection.All
-                        : PageSelection.FromPages(Conversion.SnapshotPages(pages, token));
+                    var selection = PageSelection.All;
+                    if (range is Range pageRange)
+                        selection = PageSelection.FromRange(pageRange);
+                    else if (pages != null)
+                        selection = PageSelection.FromPages(Conversion.SnapshotPages(pages, token));
 
                     if (selection.MaximumCount == 0)
                         return true;
@@ -64,7 +66,7 @@ namespace PDFtoImage.Parallel
                         token).ConfigureAwait(false))
                     {
                         var context = new PdfPageOutputContext(page.SourceIndex, outputIndex++);
-                        await WritePageOutputAsync(page.Encoded, outputStreamFactory, context, pdfStream,
+                        await WritePageOutputAsync(page, outputStreamFactory, context, pdfStream,
                             leaveOutputOpen, token).ConfigureAwait(false);
                     }
 
@@ -78,40 +80,40 @@ namespace PDFtoImage.Parallel
             public void Dispose() => Encoded.Dispose();
         }
 
-        private static async Task WritePageOutputAsync(EncodedPage page, Func<PdfPageOutputContext, Stream> outputStreamFactory,
+        private static async Task WritePageOutputAsync(PageOutput page, Func<PdfPageOutputContext, Stream> outputStreamFactory,
             PdfPageOutputContext context, Stream input, bool leaveOutputOpen, CancellationToken cancellationToken)
         {
-            Exception? failure = null;
             try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var output = StreamLifetime.GetFactoryOutput(outputStreamFactory, context, input);
-                await CopyPageOutputAsync(page, output, leaveOutputOpen, cancellationToken).ConfigureAwait(false);
+                await CopyPageOutputAsync(page.Encoded, outputStreamFactory, context, input, leaveOutputOpen, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception)
-            {
-                failure = exception;
-                throw;
-            }
-            finally
+            catch
             {
                 try
                 {
                     page.Dispose();
                 }
-                catch when (failure != null)
+                catch
                 {
+                    // Preserve the output failure if page cleanup also fails.
                 }
+
+                throw;
             }
+
+            page.Dispose();
         }
 
-        private static async Task CopyPageOutputAsync(EncodedPage page, Stream output, bool leaveOutputOpen, CancellationToken cancellationToken)
+        private static async Task CopyPageOutputAsync(EncodedPage page, Func<PdfPageOutputContext, Stream> outputStreamFactory,
+            PdfPageOutputContext context, Stream input, bool leaveOutputOpen, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var output = StreamLifetime.GetFactoryOutput(outputStreamFactory, context, input);
             Exception? failure = null;
             try
             {
                 if (!output.CanWrite)
-                    throw new ArgumentException("The factory must return a writable stream.", "outputStreamFactory");
+                    throw new ArgumentException("The factory must return a writable stream.", nameof(outputStreamFactory));
 
                 await page.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
             }

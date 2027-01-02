@@ -6,6 +6,15 @@ namespace PDFtoImage.Internals
 {
     internal static class StreamLifetime
     {
+        internal static ValueTask Dispose(Stream stream, bool asynchronous)
+        {
+            if (asynchronous)
+                return DisposeAsync(stream);
+
+            stream.Dispose();
+            return default;
+        }
+
         internal static ValueTask DisposeAsync(Stream stream)
         {
 #if NETSTANDARD2_0
@@ -19,7 +28,6 @@ namespace PDFtoImage.Internals
 #endif
         }
 
-        // A second failure during cleanup must not replace the operation's failure.
         internal static async ValueTask DisposeAfterOperationAsync(Stream stream, Exception? operationFailure)
         {
             try
@@ -28,6 +36,7 @@ namespace PDFtoImage.Internals
             }
             catch when (operationFailure != null)
             {
+                // Preserve the operation failure if stream disposal also fails.
             }
         }
 

@@ -67,14 +67,14 @@ namespace PDFtoImage
             RejectNativeReentrancy();
             try
             {
-                s_inNativeAccess = true;
+                EnterNativeAccess();
                 try
                 {
                     return new PdfDocument(NativePdfDocument.Load(pdfStream, password, disposeStream: false), pdfStream, leaveOpen);
                 }
                 finally
                 {
-                    s_inNativeAccess = false;
+                    ExitNativeAccess();
                 }
             }
             catch
@@ -270,14 +270,14 @@ namespace PDFtoImage
         private T AccessNative<T>(Func<NativePdfDocument, T> operation)
         {
             ThrowIfClosing();
-            s_inNativeAccess = true;
+            EnterNativeAccess();
             try
             {
                 return operation(_document!);
             }
             finally
             {
-                s_inNativeAccess = false;
+                ExitNativeAccess();
             }
         }
 
@@ -292,6 +292,11 @@ namespace PDFtoImage
             if (s_inNativeAccess)
                 throw new InvalidOperationException("A PDF stream callback cannot start another PDF operation or dispose a document.");
         }
+
+        // The guard covers callbacks across documents on the same thread.
+        private static void EnterNativeAccess() => s_inNativeAccess = true;
+
+        private static void ExitNativeAccess() => s_inNativeAccess = false;
 
         /// <summary>Closes the document and disposes any input it owns.</summary>
         public void Dispose() => StartDisposal(asynchronous: false).GetAwaiter().GetResult();
@@ -335,12 +340,12 @@ namespace PDFtoImage
                 _document = null;
                 try
                 {
-                    s_inNativeAccess = true;
+                    EnterNativeAccess();
                     document.Dispose();
                 }
                 finally
                 {
-                    s_inNativeAccess = false;
+                    ExitNativeAccess();
                     _access.Release();
                     if (!_leaveOpen)
                     {
@@ -348,10 +353,7 @@ namespace PDFtoImage
                         s_closingStream.Value = this;
                         try
                         {
-                            if (asynchronous)
-                                await StreamLifetime.DisposeAsync(input).ConfigureAwait(false);
-                            else
-                                input.Dispose();
+                            await StreamLifetime.Dispose(input, asynchronous).ConfigureAwait(false);
                         }
                         finally
                         {

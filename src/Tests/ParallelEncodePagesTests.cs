@@ -42,15 +42,14 @@ namespace PDFtoImage.Tests
                 encodingOptions: new() { Quality = 85 }, cancellationToken: Token);
 
             Assert.IsTrue(input.CanRead);
-            CollectionAssert.AreEqual(new[] { new PdfPageOutputContext(2, 0), new PdfPageOutputContext(0, 1),
-                new PdfPageOutputContext(2, 2) }, requested);
+            Assert.AreSequenceEqual([new PdfPageOutputContext(2, 0), new PdfPageOutputContext(0, 1), new PdfPageOutputContext(2, 2)], requested);
             for (var index = 0; index < outputs.Count; index++)
             {
                 Assert.IsFalse(outputs[index].CanWrite);
                 using var expected = new MemoryStream();
                 await processor.EncodeAsync(OpenPdf(), expected, ImageEncodingFormat.Webp, requested[index].SourceIndex,
                     options: Small, encodingOptions: new() { Quality = 85 }, cancellationToken: Token);
-                CollectionAssert.AreEqual(expected.ToArray(), outputs[index].ToArray());
+                Assert.AreSequenceEqual(expected.ToArray(), outputs[index].ToArray());
             }
         }
 
@@ -70,7 +69,7 @@ namespace PDFtoImage.Tests
                 return context.OutputIndex == 0 ? first : interrupted;
             }, ImageEncodingFormat.Png, 0..3, leaveOutputOpen: true, options: Small, cancellationToken: cancellation.Token));
 
-            CollectionAssert.AreEqual(new[] { 0, 1 }, requests);
+            Assert.AreSequenceEqual([0, 1], requests);
             Assert.IsTrue(first.CanWrite);
             Assert.IsTrue(interrupted.CanWrite);
             using var image = SKBitmap.Decode(first.ToArray());

@@ -21,6 +21,14 @@ namespace PDFtoImage
             SavePage(imageFilename, SKEncodedImageFormat.Jpeg, page, options, quality);
 
         /// <summary>Renders and saves one page as JPEG.</summary>
+        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
+        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
+        /// <param name="options">The rendering options.</param>
+        /// <param name="quality">JPEG quality from 0 to 100.</param>
+        public void SaveJpeg(Stream imageStream, Index page = default, RenderOptions options = default, int quality = 100) =>
+            SavePage(imageStream, SKEncodedImageFormat.Jpeg, page, options, quality);
+
+        /// <summary>Renders and saves one page as JPEG.</summary>
         /// <param name="imageFilename">The path to the output file.</param>
         /// <param name="page">The zero-based page index, optionally counted from the end.</param>
         /// <param name="options">The rendering options.</param>
@@ -28,14 +36,6 @@ namespace PDFtoImage
         /// <param name="cancellationToken">Cancels rendering, encoding or writing at the next available cancellation point.</param>
         public Task SaveJpegAsync(string imageFilename, Index page = default, RenderOptions options = default, int quality = 100, CancellationToken cancellationToken = default) =>
             SavePageAsync(imageFilename, SKEncodedImageFormat.Jpeg, page, options, quality, cancellationToken);
-
-        /// <summary>Renders and saves one page as JPEG.</summary>
-        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
-        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
-        /// <param name="options">The rendering options.</param>
-        /// <param name="quality">JPEG quality from 0 to 100.</param>
-        public void SaveJpeg(Stream imageStream, Index page = default, RenderOptions options = default, int quality = 100) =>
-            SavePage(imageStream, SKEncodedImageFormat.Jpeg, page, options, quality);
 
         /// <summary>Renders and saves one page as JPEG.</summary>
         /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
@@ -79,6 +79,14 @@ namespace PDFtoImage
             SavePage(imageFilename, SKEncodedImageFormat.Webp, page, options, quality);
 
         /// <summary>Renders and saves one page as WEBP.</summary>
+        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
+        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
+        /// <param name="options">The rendering options.</param>
+        /// <param name="quality">WebP quality from 0 to 100. At 100 encoding is lossless.</param>
+        public void SaveWebp(Stream imageStream, Index page = default, RenderOptions options = default, int quality = 100) =>
+            SavePage(imageStream, SKEncodedImageFormat.Webp, page, options, quality);
+
+        /// <summary>Renders and saves one page as WEBP.</summary>
         /// <param name="imageFilename">The path to the output file.</param>
         /// <param name="page">The zero-based page index, optionally counted from the end.</param>
         /// <param name="options">The rendering options.</param>
@@ -86,14 +94,6 @@ namespace PDFtoImage
         /// <param name="cancellationToken">Cancels rendering, encoding or writing at the next available cancellation point.</param>
         public Task SaveWebpAsync(string imageFilename, Index page = default, RenderOptions options = default, int quality = 100, CancellationToken cancellationToken = default) =>
             SavePageAsync(imageFilename, SKEncodedImageFormat.Webp, page, options, quality, cancellationToken);
-
-        /// <summary>Renders and saves one page as WEBP.</summary>
-        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
-        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
-        /// <param name="options">The rendering options.</param>
-        /// <param name="quality">WebP quality from 0 to 100. At 100 encoding is lossless.</param>
-        public void SaveWebp(Stream imageStream, Index page = default, RenderOptions options = default, int quality = 100) =>
-            SavePage(imageStream, SKEncodedImageFormat.Webp, page, options, quality);
 
         /// <summary>Renders and saves one page as WEBP.</summary>
         /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
@@ -136,19 +136,19 @@ namespace PDFtoImage
             SavePage(imageFilename, SKEncodedImageFormat.Png, page, options, 100);
 
         /// <summary>Renders and saves one page as PNG.</summary>
+        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
+        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
+        /// <param name="options">The rendering options.</param>
+        public void SavePng(Stream imageStream, Index page = default, RenderOptions options = default) =>
+            SavePage(imageStream, SKEncodedImageFormat.Png, page, options, 100);
+
+        /// <summary>Renders and saves one page as PNG.</summary>
         /// <param name="imageFilename">The path to the output file.</param>
         /// <param name="page">The zero-based page index, optionally counted from the end.</param>
         /// <param name="options">The rendering options.</param>
         /// <param name="cancellationToken">Cancels rendering, encoding or writing at the next available cancellation point.</param>
         public Task SavePngAsync(string imageFilename, Index page = default, RenderOptions options = default, CancellationToken cancellationToken = default) =>
             SavePageAsync(imageFilename, SKEncodedImageFormat.Png, page, options, 100, cancellationToken);
-
-        /// <summary>Renders and saves one page as PNG.</summary>
-        /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>
-        /// <param name="page">The zero-based page index, optionally counted from the end.</param>
-        /// <param name="options">The rendering options.</param>
-        public void SavePng(Stream imageStream, Index page = default, RenderOptions options = default) =>
-            SavePage(imageStream, SKEncodedImageFormat.Png, page, options, 100);
 
         /// <summary>Renders and saves one page as PNG.</summary>
         /// <param name="imageStream">A separate writable destination stream. The stream stays open.</param>

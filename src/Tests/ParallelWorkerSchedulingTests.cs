@@ -534,6 +534,11 @@ namespace PDFtoImage.Tests
                 {
                     // The queue deadline may have expired before the slot was granted.
                 }
+                catch (ObjectDisposedException error) when (shutdown && job == queued &&
+                    error.ObjectName == typeof(ParallelPdfProcessor).FullName)
+                {
+                    // Shutdown can mark the pool disposed after the grant and before its cancellation reaches the job.
+                }
             }
 
             if (!shutdown)

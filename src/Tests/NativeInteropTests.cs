@@ -132,6 +132,7 @@ namespace PDFtoImage.Tests
                     var secondCall = assembly.GetType(typeof(Conversion).FullName!, throwOnError: true)!
                         .GetMethod(nameof(Conversion.GetPageCount), [typeof(byte[]), typeof(string)])!;
                     var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var cancellationToken = TestContext!.CancellationToken;
                     Task<object?> blocked;
                     lock (firstLock)
                     {
@@ -139,12 +140,12 @@ namespace PDFtoImage.Tests
                         {
                             started.SetResult();
                             return secondCall.Invoke(null, [pdf, null]);
-                        });
-                        Assert.IsTrue(started.Task.Wait(TimeSpan.FromSeconds(5)));
-                        Assert.IsFalse(blocked.Wait(TimeSpan.FromMilliseconds(100)));
+                        }, cancellationToken);
+                        Assert.IsTrue(started.Task.Wait(TimeSpan.FromSeconds(5), cancellationToken));
+                        Assert.IsFalse(blocked.Wait(TimeSpan.FromMilliseconds(100), cancellationToken));
                     }
 
-                    Assert.AreEqual(1, await blocked.WaitAsync(TimeSpan.FromSeconds(5)));
+                    Assert.AreEqual(1, await blocked.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
                 }
                 finally
                 {

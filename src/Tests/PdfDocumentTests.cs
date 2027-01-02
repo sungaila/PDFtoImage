@@ -89,11 +89,11 @@ namespace PDFtoImage.Tests
             using var release = new ManualResetEventSlim();
             using var stream = new TrackingStream(MultiPdf);
             await using var document = PdfDocument.Open(stream);
-            using var queuedCancellation = new CancellationTokenSource();
+            using var queuedCancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
             stream.BeforeRead = () =>
             {
                 entered.Set();
-                if (!release.Wait(TimeSpan.FromSeconds(15)))
+                if (!release.Wait(TimeSpan.FromSeconds(15), Token))
                     throw new TimeoutException("The render was not released.");
             };
             var render = document.ToImageAsync(^1, Small, Token);
@@ -107,7 +107,7 @@ namespace PDFtoImage.Tests
                 closing = document.DisposeAsync().AsTask();
                 Assert.IsFalse(closing.IsCompleted);
                 Assert.AreEqual(0, stream.DisposeCount);
-                await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => document.ToImageAsync(options: Small));
+                await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => document.ToImageAsync(options: Small, cancellationToken: Token));
             }
             finally
             {
@@ -187,7 +187,7 @@ namespace PDFtoImage.Tests
                 return stream;
             }, MultiPdf, pages: [2, 0, 2], leaveOutputOpen: true, options: Small, quality: 85, cancellationToken: Token);
 
-            CollectionAssert.AreEqual(new[] { firstContext, new PdfPageOutputContext(0, 1), new PdfPageOutputContext(2, 2) }, observed);
+            Assert.AreSequenceEqual([firstContext, new PdfPageOutputContext(0, 1), new PdfPageOutputContext(2, 2)], observed);
             await using var document = PdfDocument.Open(MultiPdf);
             try
             {
@@ -195,7 +195,7 @@ namespace PDFtoImage.Tests
                 {
                     using var expected = new MemoryStream();
                     await document.SaveJpegAsync(expected, observed[index].SourceIndex, Small, 85, Token);
-                    CollectionAssert.AreEqual(expected.ToArray(), outputs[index].ToArray());
+                    Assert.AreSequenceEqual(expected.ToArray(), outputs[index].ToArray());
                     Assert.IsTrue(outputs[index].CanWrite);
                 }
             }
@@ -228,7 +228,7 @@ namespace PDFtoImage.Tests
 
             Assert.AreSame(failing.WriteError, error);
             Assert.AreEqual(1, failing.DisposeCount);
-            CollectionAssert.AreEqual(new[] { 0, 1 }, requests);
+            Assert.AreSequenceEqual([0, 1], requests);
             Assert.IsGreaterThan(0, written.ToArray().Length);
             Assert.IsGreaterThan(0, document.PageCount);
         }

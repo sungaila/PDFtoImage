@@ -45,11 +45,11 @@ namespace PDFtoImage.Tests
                     AssertOutput(output, expected);
 
                     Conversion.SaveJpeg(filename, input, leaveOpen: true, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     Conversion.SaveJpeg(filename, Pdf, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     Conversion.SaveJpeg(filename, base64, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     if (quality == 100)
                     {
                         Conversion.SaveJpeg(output, Pdf, options: Small);
@@ -66,11 +66,11 @@ namespace PDFtoImage.Tests
                     AssertOutput(output, expected);
 
                     Conversion.SaveWebp(filename, input, leaveOpen: true, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     Conversion.SaveWebp(filename, Pdf, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     Conversion.SaveWebp(filename, base64, options: Small, quality: quality);
-                    CollectionAssert.AreEqual(expected, File.ReadAllBytes(filename));
+                    Assert.AreSequenceEqual(expected, File.ReadAllBytes(filename));
                     if (quality == 100)
                     {
                         Conversion.SaveWebp(output, Pdf, options: Small);
@@ -100,7 +100,7 @@ namespace PDFtoImage.Tests
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Conversion.SaveWebp(filename, borrowed, leaveOpen: true, quality: quality));
                 Assert.IsFalse(owned.CanRead);
                 Assert.IsTrue(borrowed.CanRead);
-                CollectionAssert.AreEqual(original, File.ReadAllBytes(filename));
+                Assert.AreSequenceEqual(original, File.ReadAllBytes(filename));
             }
             finally
             {
@@ -113,7 +113,7 @@ namespace PDFtoImage.Tests
         {
             var methods = typeof(Conversion).GetMethods();
             var base64 = methods.Where(method => method.GetParameters().Any(parameter => parameter.Name == "pdfAsBase64String")).ToArray();
-            Assert.AreEqual(16, base64.Length);
+            Assert.HasCount(16, base64);
             Assert.IsTrue(base64.All(method => ((ObsoleteAttribute?)Attribute.GetCustomAttribute(method, typeof(ObsoleteAttribute))) is { IsError: false }));
             Assert.IsTrue(methods.Where(method => method.Name.StartsWith("SavePng", StringComparison.Ordinal))
                 .All(method => method.GetParameters().All(parameter => parameter.Name != "quality")));
@@ -121,7 +121,7 @@ namespace PDFtoImage.Tests
 
         private static void AssertOutput(MemoryStream output, byte[] expected)
         {
-            CollectionAssert.AreEqual(expected, output.ToArray());
+            Assert.AreSequenceEqual(expected, output.ToArray());
             output.SetLength(0);
         }
     }
