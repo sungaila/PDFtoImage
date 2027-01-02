@@ -6,6 +6,10 @@ updates:
       interval: "daily"
   - package-ecosystem: "nuget"
     directory: "/src"
+    exclude-paths:
+      - "Tests/**"
+      - "FrameworkTests/**"
+      - "WebConverter/**"
     schedule:
       interval: "daily"
     groups:
